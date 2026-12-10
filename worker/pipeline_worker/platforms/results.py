@@ -5,7 +5,7 @@ from dataclasses import asdict, dataclass, field
 
 CHECK_STATUSES = ("passed", "failed", "blocked", "skipped", "error")
 WHO_CAN_ACT = ("agent", "human")
-DESK_STATUSES = ("open", "done", "dismissed")
+DESK_STATUSES = ("open", "approved", "done", "dismissed")
 
 
 def _count(name: str, v: int) -> None:
