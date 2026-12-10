@@ -1,7 +1,8 @@
 # Helix (micro1) SWE Multimodal, run in assist mode: the pipeline builds, checks, captures the media, claims and
 # submits (each after the user approves it, since it acts under the micro1 account) and writes study drafts outside the
-# task; the user runs the task and writes instruction.md and the Reasoning answers themselves before submitting. Source: ~/helix-context (scrape of
-# 2026-12-10), PIPELINE_PLAN.md section 4.3, and rv 0.0.155's swemultimodal realm. Nothing reads this file yet.
+# task; the user runs the task and writes instruction.md and the Reasoning answers themselves before submitting.
+# Source: ~/helix-context (scrape of 2026-12-10), PIPELINE_PLAN.md section 4.3, and rv 0.0.155's swemultimodal realm.
+# Read by the swe package (pipeline_worker/swe): the SweBuild activity behind /api/swe/build and `pipeline helix`.
 
 [profile]
 schema_version = 1
@@ -14,6 +15,9 @@ mode = "assist"
 
 [template]
 source = "helix"                    # the task folder helix task download writes (Harbor schema 1.1)
+# The platform's SWE Multimodal template is installed outside the repository (it is the platform's material);
+# PIPELINE_SWE_TEMPLATE overrides the path. The build copies it into every new task folder.
+path = "~/helix-work/_template"
 rv_realm = "swemultimodal"
 
 [source]
@@ -43,6 +47,42 @@ blocking_probes = ["media-ablation"]
 advisory_probes = ["gameability", "altsolve", "leakage"]
 probe_agent = { harness = "codex", model = "gpt-6.1-sol" }   # pinned by the rv realm, whatever the global mode
 
+# rv checks that fail only because the person has not written their part yet: shown as blocked, on the desk
+[checks.pending_human]
+"instruction-non-empty" = "instruction.md is written by the person"
+"swemultimodal/instruction-filled-out" = "instruction.md is written by the person"
+"swemultimodal/instruction-word-target" = "instruction.md is written by the person"
+"swemultimodal/instruction-word-ceiling" = "instruction.md is written by the person"
+"swemultimodal/media-referenced-in-instruction" = "instruction.md is written by the person"
+"swemultimodal/media-present" = "the media comes from `pipeline helix capture`"
+"task-has-single-micro1-author" = "task.toml authors is the account holder's name and micro1 email (personal data)"
+
+# rv 0.0.155 checks that lag the platform's current template; each was compared with the template on 2026-12-10.
+[[checks.waivers]]
+check = "swemultimodal/repo-has-enough-commits"
+reason = "the platform ships environment/repo/ without .git and the template's Dockerfile flattens history anyway"
+evidence = "the template's repo setup block re-initialises git inside the image"
+
+[[checks.waivers]]
+check = "task-id-is-realm-id"
+reason = "platform tasks have no numeric Realm task id; the template ships task_id = \"\""
+evidence = "template task.toml: task_id = \"\""
+
+[[checks.waivers]]
+check = "swemultimodal/reasoning-filled-out"
+reason = "the Reasoning answers live in the platform's Metadata tab; the template has no reasoning.md"
+evidence = "template file list has no reasoning.md; rv's own template still has it"
+
+[[checks.waivers]]
+check = "swemultimodal/skills-match-template"
+reason = "the platform copies the skills to /opt/helix-skills; rv 0.0.155 expects /opt/rv-skills"
+evidence = "template task.toml skills_dir and its Dockerfile COPY line use /opt/helix-skills"
+
+[[checks.waivers]]
+check = "swemultimodal/vendored-harness-matches-template"
+reason = "the template's tests/log_parsers.py differs from rv's only in comment lines; rv compares the text exactly"
+evidence = "the two files are equal once comment lines are removed; the build copies the template unchanged"
+
 [oracle]
 runs = 1
 executor = "docker"                 # rv oracle / helix task oracle locally; Harbor on Daytona also works
@@ -57,6 +97,14 @@ forbidden_in_names = [" ", "'", "\"", "(", ")", "[", "]"]
 captured_by = "pipeline"            # a real capture of the app running at the base commit; never generated,
                                     # edited or downloaded (nothing from the PR, the issue or the internet)
 origin_note_by = "human"            # the user writes how the media was made, saying it is a scripted capture
+
+# `pipeline helix capture`: the app runs from the task image (the repo at the base commit) in a container with no
+# network, a read-only root and no capabilities; only /output is writable. The recipe lives outside the task.
+[capture]
+dir = "~/helix-work/{task}/capture" # Dockerfile (FROM the task image, tools only) and inside.sh
+timeout_sec = 900
+cpus = "2"
+memory = "4g"
 
 [review]
 policy = "helix-peer-review"
@@ -107,6 +155,26 @@ rules = [
   { when = "true", tier = "READY" },
 ]
 
+# our own pre-screen (pipeline helix prescreen): Harbor on Daytona, models on Bedrock only, never the gateway
+[prescreen]
+environment = "daytona"
+budget_usd = 150                    # Bedrock estimate cap across all prescreen runs (ledger: bedrock-ledger.jsonl in the swe data dir)
+agent_timeout_cap_sec = 3600
+smoke = { frontier = 1, no_media = 1, cheap = 1 }
+
+[prescreen.models]                  # Harbor model names on Bedrock for the [evaluate.models] keys
+opus = "bedrock/global.anthropic.claude-opus-5-5"
+haiku = "bedrock/global.anthropic.claude-haiku-5-5"
+
+[prescreen.skip]
+luna = "no usable provider: Codex needs a ChatGPT login or a real OpenAI key, Bedrock cannot serve it, and the gateway is not allowed for model test runs"
+
+# USD per million tokens, for the estimate: list prices, uncached input at the cache-write rate (1.25x), and haiku at
+# its long-prompt rate (agent turns pass 100K tokens), so the estimate errs high
+[prescreen.prices]
+opus = { input = 5.0, cache_read = 0.4, output = 20.0 }
+haiku = { input = 0.625, cache_read = 0.05, output = 2.5 }
+
 [human]
 only = ["instruction.md", "metadata.reasoning.*", "metadata.media_origin", "rollout_analysis", "review_feedback"]
 ai_drafts = false                   # no AI text ever goes into a human-only file or field of the task
@@ -129,6 +197,8 @@ run_eval = "approve"
 dispute = "human"
 message_agent = "human"
 download = "auto"
+references = "auto"
+status = "auto"
 checks = "auto"
 eval_results = "auto"
 feedback = "auto"
