@@ -290,9 +290,10 @@ def _main(argv: list[str]) -> int:
         profile = load_profile("helix-swe-multimodal")
     except Exception:
         profile = None
-    # No default docker oracle runner is wired, so the oracle stage warns-and-skips from the CLI;
-    # a caller using the API injects Driver(oracle=...). --oracle is accepted for forward-compat.
-    driver = Driver(run_probe=args.probe)
+    from . import runner as swe_runner
+    driver = Driver(run_probe=args.probe, make_test_runner=swe_runner.make_test_runner)
+    if args.oracle:
+        driver.oracle = swe_runner.rv_oracle
     res = run(args.pr or "", workdir=args.workdir, driver=driver, profile=profile,
               task_dir=Path(args.task) if args.task else None, resume=args.resume)
     print(res.to_json() if args.json else _format(res))

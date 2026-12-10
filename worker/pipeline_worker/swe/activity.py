@@ -19,7 +19,7 @@ from temporalio.exceptions import ApplicationError
 
 from ..config import STORE
 from ..events import emit
-from . import dedup, run as swe_run
+from . import dedup, run as swe_run, runner as swe_runner
 
 # where task folders are built on the worker (under the shared data store)
 SWE_TASKS = STORE / "swe" / "tasks"
@@ -67,7 +67,10 @@ async def swe_build(inp: dict) -> dict:
     fam = _family_id(pr, request_id)
     emit("swe.build.started", fam, None, request_id=request_id, pr=pr, resume=resume)
 
-    driver = swe_run.Driver(on_stage=_emit_stage(fam, request_id))
+    # Production driver: the real docker test runner (auto-computes F2P/P2P) and rv oracle.
+    driver = swe_run.Driver(on_stage=_emit_stage(fam, request_id),
+                            make_test_runner=swe_runner.make_test_runner,
+                            oracle=swe_runner.rv_oracle)
     workdir = SWE_TASKS
     workdir.mkdir(parents=True, exist_ok=True)
 

@@ -14,6 +14,7 @@ swe-specific business logic:
     drafter  deterministic facts + labelled AI drafts to dev/ (never into submitted fields)
     agent    adapter: agents.run_agent -> the agent(prompt) callable the drafter takes
     run      end-to-end driver: PR -> resolve/dedup/download/assemble/oracle/qc/draft -> media hold
+    runner   production docker test runner (compute_ids) + rv oracle runner for the driver
 
 The Helix connector lives in ``pipeline_worker.platforms.helix`` (the shared connector contract),
 and the swe profile in ``profiles/helix-swe-multimodal/``.
@@ -22,4 +23,4 @@ Submodules are not eagerly imported here, so ``python -m pipeline_worker.swe.che
 import what you need, e.g. ``from pipeline_worker.swe import checks``.
 """
 
-__all__ = ["agent", "build", "checks", "dedup", "drafter", "ids", "media", "qc", "run", "scout"]
+__all__ = ["agent", "build", "checks", "dedup", "drafter", "ids", "media", "qc", "run", "runner", "scout"]
