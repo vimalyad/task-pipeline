@@ -55,6 +55,7 @@ probe_agent = { harness = "codex", model = "gpt-6.1-sol" }   # pinned by the rv 
 "swemultimodal/instruction-word-ceiling" = "instruction.md is written by the person"
 "swemultimodal/media-referenced-in-instruction" = "instruction.md is written by the person"
 "swemultimodal/media-present" = "the media comes from `pipeline helix capture`"
+"swemultimodal/media-files-within-limits" = "the media comes from `pipeline helix capture`; until then the template's empty placeholder fails this check"
 "task-has-single-micro1-author" = "task.toml authors is the account holder's name and micro1 email (personal data)"
 
 # rv 0.0.155 checks that lag the platform's current template; each was compared with the template on 2026-12-10.
