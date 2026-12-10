@@ -100,13 +100,18 @@ def _resolve_pr(pr: str) -> dict:
             "language": str(((data.get("base") or {}).get("repo") or {}).get("language") or "").lower()}
 
 
-def _create_task(pr: str, dest: Path, profile=None) -> Path:
-    """The task folder, from the platform's template (an existing scaffold for the same task is kept)."""
+def _create_task(pr: str, dest: Path, profile=None, task: str | None = None) -> Path:
+    """The task folder, from the platform's template (an existing scaffold for the same task is kept). ``task`` names
+    it in task.toml and so picks its work dir, ~/helix-work/<task>, which must not be inside the folder."""
     dest = Path(dest)
     if (dest / "task.toml").is_file():
         return dest
     from .common import template_dir
-    return build.scaffold(dest, dest.name, template_dir(profile))
+    task = task or dest.name
+    work = task_work_dir(task).resolve()
+    if work == dest.resolve() or dest.resolve() in work.parents:
+        raise RuntimeError(f"the work dir {work} would be inside the task folder {dest}; pick another --out or --task")
+    return build.scaffold(dest, task, template_dir(profile))
 
 
 def _plain_engine():
@@ -139,17 +144,19 @@ class Driver:
     on_stage: Optional[Callable[[str, "RunResult"], None]] = None   # called after each stage (events)
 
 
-def _call_download(d: Driver, pr: str, dest: Path, profile) -> Path:
+def _call_download(d: Driver, pr: str, dest: Path, profile, task: str | None = None) -> Path:
     import inspect
     try:
-        takes_profile = len(inspect.signature(d.download).parameters) >= 3
+        params = inspect.signature(d.download).parameters
     except (TypeError, ValueError):
-        takes_profile = False
-    return d.download(pr, dest, profile) if takes_profile else d.download(pr, dest)
+        params = {}
+    if "task" in params:
+        return d.download(pr, dest, profile, task=task)
+    return d.download(pr, dest, profile) if len(params) >= 3 else d.download(pr, dest)
 
 
 def run(pr: str, *, workdir, driver: Optional[Driver] = None, profile=None,
-        task_dir: Optional[Path] = None, resume: bool = False) -> RunResult:
+        task_dir: Optional[Path] = None, resume: bool = False, task: Optional[str] = None) -> RunResult:
     """Build one swe task from ``pr``, stopping at the first human hold. Idempotent per stage: a stage already in the
     saved state for this PR is skipped. ``resume`` re-runs QC with the accepted media and advances the human holds."""
     d = driver or Driver()
@@ -198,7 +205,7 @@ def run(pr: str, *, workdir, driver: Optional[Driver] = None, profile=None,
         return res
 
     def _download():
-        res.task_dir = str(_call_download(d, pr, dest, profile))
+        res.task_dir = str(_call_download(d, pr, dest, profile, task))
     if not step("download", _download):
         return res
 

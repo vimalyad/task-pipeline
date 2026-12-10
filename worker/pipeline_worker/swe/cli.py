@@ -54,7 +54,7 @@ def cmd_build(a) -> int:
                        make_engine=(lambda: engine) if engine else None, gold_repeats=a.gold_repeats,
                        aim_p2p=a.aim_p2p, growth_rounds=0 if a.no_growth else 4, docstrings=not a.no_docstrings,
                        ledger_path=Path(a.ledger).expanduser() if a.ledger else None)
-    res = swe_run.run(a.pr, workdir=out.parent, driver=d, profile=_profile(), task_dir=out)
+    res = swe_run.run(a.pr, workdir=out.parent, driver=d, profile=_profile(), task_dir=out, task=a.task)
     print(res.to_json() if a.json else swe_run._format(res))
     if res.task_dir:
         print(f"build record: {swe_run.state_path(Path(res.task_dir))}")
@@ -174,6 +174,7 @@ def parser() -> argparse.ArgumentParser:
     s = sub.add_parser("build", help="build a task folder from a merged PR, to the media hold")
     s.add_argument("pr", help="owner/repo#num or a PR URL")
     s.add_argument("--out", required=True, help="the new task folder (outside ~/helix-tasks)")
+    s.add_argument("--task", help="the task name (task.toml instance_id and ~/helix-work/<task>); default: the folder name")
     s.add_argument("--engine", default="plain", choices=["plain", "helix-author", "none"],
                    help="who fixes deps and test commands and writes F2P docstrings (plain = gateway)")
     s.add_argument("--aim-p2p", type=int, default=100)

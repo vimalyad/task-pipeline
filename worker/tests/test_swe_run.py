@@ -135,3 +135,13 @@ def test_qc_without_media_reports_what_waits_on_the_person(tmp_path):
                                    "human_pending": ["swemultimodal/instruction-filled-out"]}
     res = swe_run.run("o/r#5", workdir=tmp_path, driver=d)
     assert res.ok and res.meta["qc"]["human_pending"] == ["swemultimodal/instruction-filled-out"]
+
+
+def test_the_task_folder_gets_its_name_and_never_holds_its_work_dir(tmp_path):
+    from pipeline_worker.swe.common import task_work_dir
+    out = swe_run._create_task("o/r#5", task_work_dir("demo-run") / "task", None, task="demo-run")
+    assert 'instance_id = "demo-run"' in (out / "task.toml").read_text()
+    assert swe_run.state_path(out) == task_work_dir("demo-run") / "build.json"
+    import pytest
+    with pytest.raises(RuntimeError, match="inside the task folder"):
+        swe_run._create_task("o/r#5", task_work_dir("demo-two"), None)
