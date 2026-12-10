@@ -35,7 +35,8 @@ from pathlib import Path
 
 import psycopg
 
-from .config import AGENT_GUIDE, REFLIB, RUN, SECRETS, effective_stages, family_dir, instruction_mode, pg_dsn, settings, version_dir
+from .config import (AGENT_GUIDE, REFLIB, RUN, SECRETS, bind_provider, effective_stages, family_dir, instruction_mode, pg_dsn,
+                     settings, version_dir)
 from .events import emit
 from . import agents, proc, sandbox
 
@@ -143,7 +144,7 @@ def stage_config(item: dict) -> dict:
     cfg = dict(effective_stages().get("instruction") or {})
     snap = (item["ctx"].get("stages") or {}).get("instruction")
     if isinstance(snap, dict):
-        cfg.update(snap)
+        cfg.update(bind_provider(snap))   # a snapshot taken before providers existed means the engine's usual one
     ov = item["overrides"].get("instruction")
     if isinstance(ov, dict):
         cfg.update(ov)
