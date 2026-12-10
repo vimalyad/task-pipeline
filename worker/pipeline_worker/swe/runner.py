@@ -1,96 +1,104 @@
 """Production runners for the two heavy, environment-specific build stages.
 
-These supply the ``make_test_runner`` and ``oracle`` callables that ``swe.run.Driver`` leaves as
-injectable seams: the modules above build and verify logic, these actually drive docker and rv. Both
-take an injectable command runner (``run``) so the orchestration and log handling are unit-tested with
-fakes; the real ``docker`` / ``rv`` calls are exercised on a live build.
+These supply the ``make_test_runner`` and ``oracle`` callables that ``swe.run.Driver`` leaves as injectable seams. Both
+run the task the way the platform's verifier does:
 
-The container contract is the swe realm's (confirmed against a shipped task):
-  * ``environment/Dockerfile`` is the build context's Dockerfile; it ``COPY repo/ /app/`` and sets
-    ``WORKDIR /app``, flattening the repo's history. So the repo lives at ``/app``.
-  * ``tests/config.json`` ``test_cmd`` is a LIST of independent commands, run from the repo.
-  * base state  = test_patch.diff applied         (the fix NOT applied -> F2P tests fail)
-  * gold state  = test_patch.diff + gold_patch.diff (the fix applied -> F2P tests pass)
+  * tests: the task image is built from environment/ (rebuilt whenever the Dockerfile changes, so an engine fix round
+    takes effect), and tests/test.sh -- the realm's own grading harness -- runs inside it with no network, 1 CPU and
+    12 GB, once with an empty model patch (base) and once with the gold patch (gold). The harness writes the parsed
+    per-test statuses, so the F2P/P2P IDs are exactly what the platform's logs will contain.
+  * oracle: one Harbor oracle trial on local Docker (no model), whose reward must be 1.
+
+The heavy calls are injectable (``build`` / ``harness`` / ``run``), so orchestration is unit-tested with fakes.
 """
 from __future__ import annotations
 
+import hashlib
 import json
-import subprocess
+import time
 from pathlib import Path
 
-from . import qc
+from . import harness as swe_harness
+from .common import LOCAL_BIN, base_env, docker_group, read_json, run as run_cmd
 
-APP = "/app"               # where the Dockerfile puts the repo
-_TESTS_MNT = "/t_tests"     # task tests/ mounted read-only in the container
-_SOLN_MNT = "/t_solution"   # task solution/ mounted read-only in the container
-
-
-def _test_cmds(task_dir: Path) -> list[str]:
-    cfg = json.loads((task_dir / "tests" / "config.json").read_text())
-    cmds = cfg.get("test_cmd") or []
-    if isinstance(cmds, str):
-        cmds = [cmds]
-    return [c for c in cmds if isinstance(c, str) and c.strip()]
+HARBOR = LOCAL_BIN / "harbor"
 
 
-def _container_script(apply_gold: bool, cmds: list[str]) -> str:
-    """The bash run inside the container for one state. Applies patches, then each test command in
-    order (independent, like the grading harness), with combined output so log_parsers sees it all."""
-    lines = ["set +e", f"cd {APP}",
-             f"git apply --whitespace=nowarn {_TESTS_MNT}/test_patch.diff 2>&1 || true"]
-    if apply_gold:
-        lines.append(f"git apply --whitespace=nowarn {_SOLN_MNT}/gold_patch.diff 2>&1 || true")
-    lines += [f"({c}) 2>&1" for c in cmds]
-    return "\n".join(lines)
+def _env_hash(task_dir: Path) -> str:
+    """What the image depends on besides the vendored repo: the Dockerfile and the small files next to it."""
+    h = hashlib.sha256()
+    env = Path(task_dir) / "environment"
+    for p in sorted(env.rglob("*")):
+        if p.is_file() and "repo" not in p.relative_to(env).parts[:1]:
+            h.update(str(p.relative_to(env)).encode() + b"\0" + p.read_bytes())
+    return h.hexdigest()
 
 
-def make_docker_test_runner(task_dir, meta=None, *, run=subprocess.run, image_tag: str | None = None,
-                            build_timeout: int = 3600, run_timeout: int = 1800):
-    """Return ``run_tests(apply_gold) -> log`` that builds the task image once and runs the suite.
+def make_harness_runner(task_dir, *, work_dir: Path | None = None, build=None, harness=None):
+    """Return ``run_tests(apply_gold) -> {test: STATUS}`` over the task's own grading harness.
 
-    Used as ``Driver.make_test_runner`` via ``make_test_runner(meta, task_dir)`` below. The image is
-    built from ``environment/`` on the first call and reused for both states. ``run`` is injectable so
-    the docker orchestration is testable; in production it is ``subprocess.run``.
-    """
+    ``build(task_dir, log_dir) -> {"tag": ...}`` and ``harness(task_dir, image, model_patch, config, out_dir, label)
+    -> HarnessRun`` default to swe.harness; tests pass fakes."""
     task_dir = Path(task_dir)
-    tag = image_tag or f"swe-task-{task_dir.name.lower()[:40]}"
-    cmds = _test_cmds(task_dir)
-    built = {"done": False}
+    work = Path(work_dir) if work_dir else task_dir.parent / f".{task_dir.name}.work"
+    build = build or swe_harness.build_image
+    harness = harness or swe_harness.run_harness
+    state = {"image": None, "hash": None, "n": 0}
 
-    def _build():
-        if built["done"]:
-            return
-        proc = run(["docker", "build", "-q", "-t", tag, str(task_dir / "environment")],
-                   capture_output=True, text=True, timeout=build_timeout)
-        if getattr(proc, "returncode", 1) != 0:
-            raise RuntimeError(f"docker build failed: {str(getattr(proc, 'stderr', ''))[:400]}")
-        built["done"] = True
-
-    def run_tests(apply_gold: bool) -> str:
-        if not cmds:
+    def run_tests(apply_gold: bool) -> dict:
+        cfg = read_json(task_dir / "tests" / "config.json", {}) or {}
+        if not cfg.get("test_cmd"):
             raise RuntimeError("tests/config.json declares no test_cmd")
-        _build()
-        script = _container_script(apply_gold, cmds)
-        proc = run(["docker", "run", "--rm",
-                    "-v", f"{task_dir / 'tests'}:{_TESTS_MNT}:ro",
-                    "-v", f"{task_dir / 'solution'}:{_SOLN_MNT}:ro",
-                    tag, "bash", "-lc", script],
-                   capture_output=True, text=True, timeout=run_timeout)
-        return (getattr(proc, "stdout", "") or "") + (getattr(proc, "stderr", "") or "")
+        h = _env_hash(task_dir)
+        if state["hash"] != h:
+            state["image"] = build(task_dir, work / "logs")["tag"]
+            state["hash"] = h
+        state["n"] += 1
+        label = f"{'gold' if apply_gold else 'base'}-{state['n']}"
+        patch = (task_dir / "solution" / "gold_patch.diff").read_text() if apply_gold else ""
+        hr = harness(task_dir, state["image"], patch, cfg, work / "runs" / time.strftime("%Y%m%dT%H%M%S"), label)
+        if hr.error and not hr.statuses:
+            raise RuntimeError(f"{label} run: {hr.error}")
+        return dict(hr.statuses)
 
+    run_tests.state = state
     return run_tests
 
 
-def make_test_runner(meta, task_dir):
+def make_test_runner(meta, task_dir, work_dir: Path | None = None):
     """Adapter matching Driver.make_test_runner's (meta, task_dir) signature."""
-    return make_docker_test_runner(task_dir, meta)
+    return make_harness_runner(task_dir, work_dir=work_dir or (meta or {}).get("work_dir"))
 
 
-def rv_oracle(task_dir, *, executor: str = "docker", runner=None, timeout_s: int = 1800) -> dict:
-    """Driver.oracle default: run ``rv oracle`` and return {ok, detail}. ok is None when rv could not
-    run at all (treated by the driver as a skip-worthy problem rather than a pass)."""
-    res = qc.run_rv_oracle(task_dir, executor=executor, runner=runner, timeout_s=timeout_s)
-    if not res.get("ran"):
-        return {"ok": False, "detail": res.get("error") or "rv oracle did not run"}
-    return {"ok": res.get("ok") is True,
-            "detail": f"rv oracle exit {res.get('exit_code')}"}
+def oracle(task_dir, *, jobs_dir: Path | None = None, run=None, timeout: float = 5400) -> dict:
+    """Driver.oracle default: one Harbor oracle trial on local Docker. Returns {ok, detail, reward, ...}."""
+    task_dir = Path(task_dir).resolve()
+    jobs = Path(jobs_dir) if jobs_dir else task_dir.parent / f".{task_dir.name}.work" / "oracle"
+    jobs.mkdir(parents=True, exist_ok=True)
+    job = f"oracle-{int(time.time())}"
+    argv = docker_group([str(HARBOR), "run", "-p", str(task_dir), "-a", "oracle", "-k", "1", "-n", "1", "-e", "docker",
+                         "-o", str(jobs), "-y", "-q", "--job-name", job])
+    t0 = time.time()
+    try:
+        p = (run or run_cmd)(argv, cwd=jobs, env=base_env(), timeout=timeout, check=False)
+    except FileNotFoundError:
+        return {"ok": False, "detail": "harbor not found", "reward": None}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "detail": f"{type(e).__name__}: {e}", "reward": None}
+    res = {"job": job, "rc": getattr(p, "returncode", None), "seconds": round(time.time() - t0, 1), "reward": None}
+    trials = [t for t in (jobs / job).glob("*__*") if t.is_dir()] if (jobs / job).is_dir() else []
+    for t in trials:
+        j = read_json(t / "result.json", {}) or {}
+        rw = ((j.get("verifier_result") or {}).get("rewards") or {})
+        res.update({"trial": t.name, "reward": rw.get("reward"), "rewards": rw,
+                    "exception": (j.get("exception_info") or {}).get("exception_type") if j.get("exception_info") else None})
+    if not trials:
+        res["error"] = (getattr(p, "stderr", "") or getattr(p, "stdout", "") or "")[-1500:]
+    res["ok"] = res["reward"] in (1, 1.0)
+    res["detail"] = (f"harbor oracle reward {res['reward']}" if trials else
+                     f"harbor oracle wrote no trial (exit {res['rc']}): {res.get('error', '')[-300:]}")
+    return res
+
+
+def rewards_json(res: dict) -> str:
+    return json.dumps({k: res.get(k) for k in ("reward", "rewards", "exception", "error")})[:800]

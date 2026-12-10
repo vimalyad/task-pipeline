@@ -162,3 +162,159 @@ def test_human_holds_reads_profile():
     from pipeline_worker.platforms import load_profile
     holds = build.human_holds(load_profile("helix-swe-multimodal"))
     assert "media" in holds and "instruction" in holds and "reasoning" in holds and "submit" in holds
+
+
+# --- template scaffold, engine fix rounds, growth --------------------------------------------------------------------
+from pipeline_worker.swe import dockerfile as dfile  # noqa: E402
+from pipeline_worker.swe.engines import EngineResult  # noqa: E402
+
+TEMPLATE = Path(__file__).parent / "fixtures" / "swe-template"
+
+
+def test_scaffold_copies_the_template_and_names_the_task(tmp_path):
+    out = build.scaffold(tmp_path / "demo-task", "demo-task")
+    toml = (out / "task.toml").read_text()
+    assert 'instance_id = "demo-task"' in toml and "__ID__" not in toml
+    assert (out / "tests" / "log_parsers.py").is_file() and not (out / "environment" / "repo" / "placeholder.md").exists()
+    with pytest.raises(build.BuildError):
+        build.scaffold(out, "demo-task")
+
+
+def test_scaffold_needs_an_installed_template(tmp_path, monkeypatch):
+    monkeypatch.setenv("PIPELINE_SWE_TEMPLATE", str(tmp_path / "missing"))
+    with pytest.raises(build.BuildError, match="not installed"):
+        build.scaffold(tmp_path / "t", "t")
+
+
+def _template_task(tmp_path):
+    return build.scaffold(tmp_path / "demo", "demo")
+
+
+def test_assemble_on_the_template_fills_deps_and_keeps_realm_blocks(tmp_path, repo):
+    r, base, head = repo
+    t = _template_task(tmp_path)
+    res = build.assemble(t, source=r, base_commit=base, head=head,
+                         fail_to_pass=["tests/test_highlight.py::test_up"],
+                         pass_to_pass=["tests/test_existing.py::test_smoke"], work_dir=tmp_path / "work")
+    assert res.ok, res.problems
+    df = (t / "environment" / "Dockerfile").read_text()
+    assert "pytest" in df and dfile.realm_blocks_match((TEMPLATE / "environment" / "Dockerfile").read_text(), df) == []
+    cfg = json.loads((t / "tests" / "config.json").read_text())
+    assert cfg["test_cmd"][0].startswith("python -m pytest") and "tests/test_highlight.py" in cfg["test_cmd"][0]
+    toml = (t / "task.toml").read_text()
+    assert f'base_commit = "{base}"' in toml and 'category = "bug_fix"' in toml and 'subcategory = "logic"' in toml
+    assert (tmp_path / "work" / "upstream.diff").is_file() and not (t / "dev").exists()
+
+
+class FakeEngine:
+    name = "fake"
+
+    def __init__(self, edit_fn):
+        self.edit_fn, self.prompts = edit_fn, []
+
+    def edit(self, workdir, prompt, allowed, *, max_turns=30):
+        self.prompts.append(prompt)
+        changed = self.edit_fn(Path(workdir))
+        return EngineResult(self.name, True, text="fixed", changed=changed)
+
+
+def test_a_failing_first_run_gets_an_engine_fix_round(tmp_path, repo):
+    r, base, head = repo
+    t = _template_task(tmp_path)
+    state = {"fixed": False}
+
+    def run_tests(apply_gold):
+        if not state["fixed"]:
+            raise RuntimeError("docker build failed: No module named pkg")
+        return {"tests/test_highlight.py::test_up": "PASSED" if apply_gold else "FAILED",
+                "tests/test_existing.py::test_smoke": "PASSED"}
+
+    def fix(workdir):
+        df = workdir / "environment" / "Dockerfile"
+        df.write_text(df.read_text().replace(dfile.DEPS_START + "\n", dfile.DEPS_START + "\nRUN echo fixed\n", 1))
+        state["fixed"] = True
+        return ["environment/Dockerfile"]
+
+    eng = FakeEngine(fix)
+    res = build.assemble(t, source=r, base_commit=base, head=head, compute_tests=run_tests, engine=eng,
+                         fix_rounds=2, gold_repeats=2, work_dir=tmp_path / "work")
+    assert res.ok, res.problems
+    assert len(eng.prompts) == 1 and "No module named pkg" in eng.prompts[0]
+    assert [x["kind"] for x in res.rounds] == ["tests", "tests"] and res.engine_calls[0]["step"] == "fix"
+    assert json.loads((t / "tests" / "config.json").read_text())["fail_to_pass"] == ["tests/test_highlight.py::test_up"]
+
+
+def test_an_engine_that_breaks_a_realm_block_stops_the_build(tmp_path, repo):
+    r, base, head = repo
+    t = _template_task(tmp_path)
+
+    def run_tests(apply_gold):
+        raise RuntimeError("docker build failed")
+
+    def vandal(workdir):
+        df = workdir / "environment" / "Dockerfile"
+        df.write_text(df.read_text().replace("git clean -Xfd", "git clean -xfd"))
+        return ["environment/Dockerfile"]
+
+    res = build.assemble(t, source=r, base_commit=base, head=head, compute_tests=run_tests, engine=FakeEngine(vandal),
+                         fix_rounds=1, work_dir=tmp_path / "work")
+    assert not res.ok and any("realm blocks" in p for p in res.problems)
+
+
+def test_no_f2p_after_the_rounds_is_a_problem(tmp_path, repo):
+    r, base, head = repo
+    t = _template_task(tmp_path)
+    res = build.assemble(t, source=r, base_commit=base, head=head, work_dir=tmp_path / "work",
+                         compute_tests=lambda gold: {"tests/test_existing.py::test_smoke": "PASSED"})
+    assert not res.ok and any("compute_ids failed" in p and "F2P found: 0" in p for p in res.problems)
+
+
+def test_flaky_tests_drop_out_and_min_p2p_is_enforced(tmp_path, repo):
+    r, base, head = repo
+    t = _template_task(tmp_path)
+    runs = iter([{"tests/test_highlight.py::test_up": "FAILED", "tests/test_existing.py::test_smoke": "PASSED",
+                  "tests/test_existing.py::test_flaky": "PASSED"},
+                 {"tests/test_highlight.py::test_up": "PASSED", "tests/test_existing.py::test_smoke": "PASSED",
+                  "tests/test_existing.py::test_flaky": "PASSED"},
+                 {"tests/test_highlight.py::test_up": "PASSED", "tests/test_existing.py::test_smoke": "PASSED",
+                  "tests/test_existing.py::test_flaky": "FAILED"}])
+    res = build.assemble(t, source=r, base_commit=base, head=head, compute_tests=lambda gold: next(runs),
+                         gold_repeats=2, min_p2p=15, work_dir=tmp_path / "work")
+    assert any("flaky" in w for w in res.warnings)
+    assert not res.ok and any("only 1 pass_to_pass" in p for p in res.problems)
+
+
+def test_growth_adds_nearby_test_files_and_keeps_a_good_round(tmp_path, repo):
+    r, base, head = repo
+    t = _template_task(tmp_path)
+    seen = []
+
+    def run_tests(apply_gold):
+        cmd = json.loads((t / "tests" / "config.json").read_text())["test_cmd"][0]
+        seen.append(cmd)
+        out = {"tests/test_highlight.py::test_up": "PASSED" if apply_gold else "FAILED"}
+        if "tests/test_existing.py" in cmd:
+            out["tests/test_existing.py::test_smoke"] = "PASSED"
+        return out
+
+    res = build.assemble(t, source=r, base_commit=base, head=head, compute_tests=run_tests, growth_rounds=2,
+                         aim_p2p=5, work_dir=tmp_path / "work")
+    assert res.ok, res.problems
+    grow = [x for x in res.rounds if x["kind"] == "grow"]
+    assert grow and grow[0]["kept"] and grow[0]["added"] == ["tests/test_existing.py"]
+    cfg = json.loads((t / "tests" / "config.json").read_text())
+    assert cfg["pass_to_pass"] == ["tests/test_existing.py::test_smoke"] and "tests/test_existing.py" in cfg["test_cmd"][0]
+
+
+def test_a_pr_without_test_changes_is_refused(tmp_path):
+    r = tmp_path / "src-repo"
+    r.mkdir()
+    _git(["init", "-q"], r)
+    (r / "a.py").write_text("x = 1\n")
+    _git(["add", "-A"], r); _git(["commit", "-qm", "base"], r)
+    base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(r), capture_output=True, text=True).stdout.strip()
+    (r / "a.py").write_text("x = 2\n")
+    _git(["add", "-A"], r); _git(["commit", "-qm", "fix"], r)
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(r), capture_output=True, text=True).stdout.strip()
+    res = build.assemble(_template_task(tmp_path), source=r, base_commit=base, head=head, work_dir=tmp_path / "w")
+    assert not res.ok and any("no test changes" in p for p in res.problems)
