@@ -375,6 +375,35 @@ These already write under `data/` and keep working through the read-write data m
 `pipeline.data-dir`, and the API and worker also spawn helpers that write to `data/logs`. Configuration (`config/`) is
 only read at runtime. The settings edited in the dashboard live in the database.
 
+## Database migrations
+
+Flyway runs when the API starts, so a deploy applies a release's new migrations in step 7, when the new API comes
+up. Nothing undoes them afterwards: not the automatic switch-back, and not `bin/deploy rollback`. The older API then
+finds a schema newer than its own migrations, logs `Schema "public" has a version (N) that is newer than the latest
+available migration (M)`, and runs normally, because Flyway ignores applied migrations it doesn't know. This only
+works because every migration is additive (`CONTRIBUTING.md`, "Database migrations").
+
+| Migration | What it changes | After a rollback |
+|---|---|---|
+| `V10__family_profile` | Adds `families.profile_id` and `families.profile_sha256`, both nullable. Existing families stay NULL, meaning not pinned. | The older release never reads them. |
+| `V11__submission_platform` | Adds `micro1_submissions.platform` (`not null default 'realm'`) and `external_id`, and copies `realm_task_id` into `external_id`. | The older release's insert gets `platform = 'realm'` from the default and leaves `external_id` NULL. The newer API reads `coalesce(external_id, realm_task_id)`, so it shows the same id after rolling forward again. |
+
+Never drop these columns or delete their rows from `flyway_schema_history` as part of a rollback. Keep the migration
+files in every later release: Flyway refuses to start when an applied migration's file is missing.
+
+### Checks after deploying V10 and V11 (Realm profiles)
+
+- The API log (`journalctl -u pipeline-api`) shows `Successfully applied 2 migrations to schema "public", now at
+  version v11`.
+- Existing families stay unpinned: `select count(*) from families where profile_id is not null` is 0 until a new
+  family starts. Existing submissions have `platform = 'realm'` and `external_id = realm_task_id`.
+- A new family gets a `family.profile` event with its `profile_id` and a 64-character `profile_sha256`, and a copy of
+  that profile appears in `/home/coder/pipeline-data/store/profiles/<sha256>/`.
+- Each `tier.decided` gets a `tier.shadow` event:
+  `select payload->>'match', count(*) from events where type = 'tier.shadow' group by 1`. Watch for the
+  `profile.pin_failed`, `tier.shadow_error` and `tier.shadow_mismatch` notifications. The workflow's tier still
+  decides; a mismatch is a reason to look into the profile, not to release a hold.
+
 ## Tests
 
 ```sh
