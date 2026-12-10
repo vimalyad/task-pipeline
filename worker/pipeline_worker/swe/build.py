@@ -246,7 +246,10 @@ def candidate_test_files(repo: Path, seeds: list[str], runner: str, limit: int =
         dirnames[:] = [d for d in dirnames if d not in ("node_modules", ".git", "dist", "build", "target", ".venv")]
         for fn in filenames:
             rel = os.path.relpath(os.path.join(dirpath, fn), repo)
-            if rel.endswith(exts) and is_test_path(rel) and not os.path.basename(rel).startswith("conftest"):
+            base = os.path.basename(rel)
+            if runner == "pytest" and not re.fullmatch(r"test_.*\.py|.*_test\.py", base):
+                continue  # __init__.py, helpers and fixtures collect no tests
+            if rel.endswith(exts) and is_test_path(rel) and not base.startswith("conftest"):
                 found.append(rel)
 
     def distance(p: str) -> tuple:

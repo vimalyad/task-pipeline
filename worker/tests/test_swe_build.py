@@ -318,3 +318,12 @@ def test_a_pr_without_test_changes_is_refused(tmp_path):
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(r), capture_output=True, text=True).stdout.strip()
     res = build.assemble(_template_task(tmp_path), source=r, base_commit=base, head=head, work_dir=tmp_path / "w")
     assert not res.ok and any("no test changes" in p for p in res.problems)
+
+
+def test_growth_candidates_are_test_modules_only(tmp_path):
+    repo = tmp_path / "r"
+    (repo / "tests" / "ui").mkdir(parents=True)
+    for name in ("__init__.py", "mocks.py", "test_a.py", "b_test.py", "conftest.py"):
+        (repo / "tests" / "ui" / name).write_text("")
+    assert build.candidate_test_files(repo, ["tests/ui/test_new.py"], "pytest") == ["tests/ui/b_test.py",
+                                                                                   "tests/ui/test_a.py"]
