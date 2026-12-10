@@ -61,14 +61,12 @@ git merge --ff-only realm-profile
 
 ## Dry-run allowlist
 
-Dry run was disabled during Step 4. Leave it disabled for this deploy unless the owner separately approves a supervised test window (or run the scenarios on an isolated copy). For an approved live-host test window, confirm a real global pause is already in place and preserve the intake pause; do not toggle either as part of the scenarios. If `[dryrun] enabled` is off, get separate approval to temporarily enable just that setting and restore it afterward. Run only named scenarios, one command at a time, and compare against `data/baseline/2026-12-10/dryrun-not-run.json` and the state snapshot. Start with `happy`; then use this allowlist:
+Dry run was disabled during Step 4. Leave it disabled for this deploy unless the owner separately approves a supervised test window (or run the scenarios on an isolated copy). For an approved live-host test window, confirm a real global pause is already in place and preserve the intake pause; do not toggle either as part of the scenarios. If `[dryrun] enabled` is off, get separate approval to temporarily enable just that setting and restore it afterward. Run only named scenarios, one command at a time, and compare against `data/baseline/2026-12-10/dryrun-not-run.json` and the state snapshot. Start with `./bin/pipeline dryrun happy`. Inspect the printed checks and the exact results JSON path it reports before running another scenario. The driver can exit zero even if checks failed. The full allowlist is:
 
-```bash
-for scenario in happy too_easy infra timeout_fail inconclusive drop budget always3 \
-  snapshot_fallback snapshot_switch controls_edit controls_retry controls_skip controls_rerun \
-  qc_datasource qc_pregate repair_from_hold qc_stop zero_pass accept_finalize finalize_package; do
-  ./bin/pipeline dryrun "$scenario" || break
-done
+```text
+happy too_easy infra timeout_fail inconclusive drop budget always3
+snapshot_fallback snapshot_switch controls_edit controls_retry controls_skip controls_rerun
+qc_datasource qc_pregate repair_from_hold qc_stop zero_pass accept_finalize finalize_package
 ```
 
 These target mock families (or pure checks) and do not restart services, press global controls, spend model/Daytona money, or change real families. `timeout_fail` had a pre-existing failing oracle replacement assertion; record it separately and do not treat it as a pass. `licence`, `resume` and `micro1_loop` use mock data and dry-run queue items; only run them separately if approved to exercise the shared queue, with a real pause already in place. A real rework queue item can cause false failures in the `licence` and `micro1_loop` assertions. Use the dedicated replay command for read-only history checks.
