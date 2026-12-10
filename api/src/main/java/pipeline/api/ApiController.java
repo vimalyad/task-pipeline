@@ -124,7 +124,7 @@ public class ApiController {
     public List<Map<String, Object>> families() {
         List<Map<String, Object>> rows = jdbc.queryForList("""
                 select f.id, f.name, f.domain, f.status, f.stage, f.tier, f.best_version, f.paused, f.legacy, f.created_at, f.updated_at,
-                  f.holds::text as holds, f.tags::text as tags, f.dryrun, f.author::text as author, f.tier_override::text as tier_override,
+                  f.holds::text as holds, f.tags::text as tags, f.dryrun, f.author::text as author, f.tier_override::text as tier_override, f.profile_id, f.profile_sha256,
                   (select max(version) from versions v where v.family_id=f.id) as latest_version,
                   (select count(*) from findings x where x.family_id=f.id) as findings,
                   (select coalesce(sum(usd),0) from costs c where c.family_id=f.id and c.billed) as spent_usd,

@@ -82,6 +82,12 @@ public class EventStore {
             case "family.released" -> jdbc.update("""
                     update families set holds = coalesce((select jsonb_agg(x) from jsonb_array_elements(holds) x where x->>'kind' <> ?), '[]'::jsonb),
                       updated_at=? where id=?""", String.valueOf(p.get("kind")), t, fam);
+            // the pin is written once; a later event never moves a family to another profile
+            case "family.profile" -> {
+                if (p.get("profile_id") != null)
+                    jdbc.update("update families set profile_id=?, profile_sha256=? where id=? and profile_id is null",
+                            str(p.get("profile_id")), p.get("profile_sha256") == null ? null : str(p.get("profile_sha256")), fam);
+            }
             case "family.author" -> jdbc.update("update families set author=?::jsonb, updated_at=? where id=?",
                     json(Map.of("name", str(p.get("name")), "email", str(p.get("email")), "task_id", str(p.get("task_id")))), t, fam);
             case "family.tagged" -> jdbc.update("update families set tags=?::jsonb where id=?", jsonList(p.get("tags")), fam);
