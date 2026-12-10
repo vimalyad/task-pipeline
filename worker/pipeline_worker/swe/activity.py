@@ -11,18 +11,21 @@ Honest boundaries unchanged: assist mode. The activity stops at the media hold a
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 from pathlib import Path
 
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
+from .. import desk
 from ..config import STORE
 from ..events import emit
 from . import dedup, run as swe_run, runner as swe_runner
 
 # where task folders are built on the worker (under the shared data store)
 SWE_TASKS = STORE / "swe" / "tasks"
+log = logging.getLogger("pipeline_worker.swe.activity")
 
 
 def _family_id(pr: str, request_id: str) -> str:
@@ -46,6 +49,15 @@ def _emit_stage(fam: str, request_id: str):
              ok=not failed, done=list(res.done), task_dir=res.task_dir,
              problem=(res.problems[-1] if failed and res.problems else None))
     return on_stage
+
+
+def _desk_human_work(fam: str, task_dir: str, profile) -> None:
+    """Puts the profile's human-only work for a held build on the desk (idempotent per task). Never fails the build."""
+    try:
+        for item in desk.human_work(profile, task_dir):
+            desk.publish(item, source=desk.swe_source(fam), family_id=fam, emit=emit)
+    except Exception as e:  # noqa: BLE001 - the desk is bookkeeping; the build result stands
+        log.warning("could not put the human-only work of %s on the desk: %s", fam, e)
 
 
 @activity.defn(name="SweBuild")
@@ -73,15 +85,17 @@ async def swe_build(inp: dict) -> dict:
                             oracle=swe_runner.rv_oracle)
     workdir = SWE_TASKS
     workdir.mkdir(parents=True, exist_ok=True)
+    profile = _profile()
 
     # The driver is synchronous (git / subprocess / docker); run it off the event loop.
     res = await asyncio.to_thread(
-        swe_run.run, pr, workdir=workdir, driver=driver, profile=_profile(),
+        swe_run.run, pr, workdir=workdir, driver=driver, profile=profile,
         task_dir=Path(task_dir) if task_dir else None, resume=resume)
 
     result = {"ok": res.ok, "pr": pr, "request_id": request_id, "task_dir": res.task_dir,
               "done": res.done, "hold": res.hold, "problems": res.problems, "warnings": res.warnings}
     if res.ok:
+        _desk_human_work(fam, res.task_dir, profile)
         emit("swe.build.held", fam, None, request_id=request_id, hold=res.hold,
              task_dir=res.task_dir, done=res.done, warnings=res.warnings,
              manifest=res.meta.get("manifest"), server_only=(res.meta.get("qc") or {}).get("server_only"))
