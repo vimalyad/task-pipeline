@@ -1,0 +1,29 @@
+{
+  "args": [
+    "task-1"
+  ],
+  "capability": "feedback",
+  "command": [
+    "examplecli",
+    "feedback",
+    "task-1",
+    "--output",
+    "json"
+  ],
+  "expect": [
+    {
+      "source": "reviewer:peer",
+      "text": "Does the media show the real bug? The video stops before it.",
+      "who_can_act": "human"
+    },
+    {
+      "source": "reviewer:check",
+      "text": "tests/config.json lists a test id the log parser never emits.",
+      "who_can_act": "agent"
+    }
+  ],
+  "kwargs": {},
+  "note": "Made-up CLI output; shows the format a real CLI connector's recordings take.",
+  "raw": "{\"points\": [{\"from\": \"peer\", \"text\": \"Does the media show the real bug? The video stops before it.\", \"author_only\": true}, {\"from\": \"check\", \"text\": \"tests/config.json lists a test id the log parser never emits.\"}]}",
+  "returncode": 0
+}

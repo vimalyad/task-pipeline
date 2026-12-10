@@ -1,0 +1,34 @@
+{
+  "args": [
+    "task-1"
+  ],
+  "capability": "feedback",
+  "command": [],
+  "expect": [
+    {
+      "source": "reviewer",
+      "text": "Name the failing behaviour in the media caption.",
+      "who_can_act": "human"
+    },
+    {
+      "source": "check",
+      "text": "pass_to_pass lists 12 tests; at least 15 are required.",
+      "who_can_act": "agent"
+    }
+  ],
+  "kwargs": {},
+  "note": "FakeConnector has no transport: raw is the scripted answer it is built with, in normalised form.",
+  "raw": [
+    {
+      "source": "reviewer",
+      "text": "Name the failing behaviour in the media caption.",
+      "who_can_act": "human"
+    },
+    {
+      "source": "check",
+      "text": "pass_to_pass lists 12 tests; at least 15 are required.",
+      "who_can_act": "agent"
+    }
+  ],
+  "returncode": 0
+}

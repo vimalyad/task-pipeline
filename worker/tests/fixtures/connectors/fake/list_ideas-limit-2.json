@@ -1,0 +1,34 @@
+{
+  "args": [
+    2
+  ],
+  "capability": "list_ideas",
+  "command": [],
+  "expect": [
+    {
+      "idea_ref": "idea-101",
+      "title": "Synthetic idea A"
+    },
+    {
+      "idea_ref": "idea-102",
+      "title": "Synthetic idea B"
+    }
+  ],
+  "kwargs": {},
+  "note": "FakeConnector has no transport: raw is the scripted answer it is built with, in normalised form.",
+  "raw": [
+    {
+      "idea_ref": "idea-101",
+      "title": "Synthetic idea A"
+    },
+    {
+      "idea_ref": "idea-102",
+      "title": "Synthetic idea B"
+    },
+    {
+      "idea_ref": "idea-103",
+      "title": "Synthetic idea C"
+    }
+  ],
+  "returncode": 0
+}
