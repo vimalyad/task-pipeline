@@ -1,5 +1,6 @@
-# Helix (micro1) SWE Multimodal, run in assist mode: the pipeline prepares facts, builds and checks, and a person
-# claims, captures media, writes every human-only text and presses Submit. Source: ~/helix-context (scrape of
+# Helix (micro1) SWE Multimodal, run in assist mode: the pipeline builds, checks, captures the media, claims and
+# submits (each after the user approves it, since it acts under the micro1 account) and writes study drafts outside the
+# task; the user runs the task and writes instruction.md and the Reasoning answers themselves before submitting. Source: ~/helix-context (scrape of
 # 2026-12-10), PIPELINE_PLAN.md section 4.3, and rv 0.0.155's swemultimodal realm. Nothing reads this file yet.
 
 [profile]
@@ -53,7 +54,9 @@ container_dir = "/media"
 max_file_mib = 25
 max_total_mib = 100
 forbidden_in_names = [" ", "'", "\"", "(", ")", "[", "]"]
-captured_by = "human"               # no AI-made media, nothing from the PR, the issue or the internet
+captured_by = "pipeline"            # a real capture of the app running at the base commit; never generated,
+                                    # edited or downloaded (nothing from the PR, the issue or the internet)
+origin_note_by = "human"            # the user writes how the media was made, saying it is a scripted capture
 
 [review]
 policy = "helix-peer-review"
@@ -105,24 +108,30 @@ rules = [
 ]
 
 [human]
-only = ["instruction.md", "metadata.reasoning.*", "environment/media/**", "metadata.media_origin",
-        "rollout_analysis", "review_feedback"]
-ai_drafts = false
+only = ["instruction.md", "metadata.reasoning.*", "metadata.media_origin", "rollout_analysis", "review_feedback"]
+ai_drafts = false                   # no AI text ever goes into a human-only file or field of the task
+# Study drafts: first versions of the human-only texts so the user can learn the task. They live outside the task
+# folder, carry the label, and are never uploaded or copied into the task.
+study_drafts = true
+study_dir = "~/helix-work/{task}/study"
+study_label = "Study draft, not for submission"
+study_items = ["task_explainer", "instruction.md", "metadata.reasoning", "rollout_analysis"]
+submit_requires = ["instruction.md", "metadata.reasoning"]   # written by the user and confirmed before Submit
 
-# claim, submit, dispute and the Helix Agent stay with the person; run_eval (helix task run, tracked) records results
-# on Helix and is kept human until decided otherwise.
+# The user gave full access to claim, upload and submit (2026-12-10) and asked to be consulted on anything that acts
+# under the micro1 account, so those are "approve": the pipeline does them itself once the user okays that call.
 [human.actions]
-claim = "human"
-submit = "human"
+claim = "approve"
+upload = "approve"
+submit = "approve"
+author = "approve"
+run_eval = "approve"
 dispute = "human"
 message_agent = "human"
-run_eval = "human"
-upload = "auto"
 download = "auto"
 checks = "auto"
 eval_results = "auto"
 feedback = "auto"
-author = "auto"
 list_ideas = "auto"
 
 [human.reasoning]                   # the six Metadata answers, written by the author in their own words

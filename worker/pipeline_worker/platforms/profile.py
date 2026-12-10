@@ -56,6 +56,8 @@ class Profile:
     target: str
     human_only: tuple[str, ...]
     ai_drafts: bool
+    study_drafts: bool
+    study_dir: str
     actions: Mapping[str, str]
     path: Path
     sha256: str
@@ -85,6 +87,12 @@ class Profile:
     def is_protected(self, name: str) -> bool:
         """True for a human-only file or field (patterns from [human] only)."""
         return any(fnmatch.fnmatchcase(name, p) for p in self.human_only)
+
+    def study_path(self, task: str) -> Path | None:
+        """Where study drafts for a task go (outside the task folder); None when the profile has none."""
+        if not self.study_drafts:
+            return None
+        return Path(self.study_dir.format(task=task)).expanduser()
 
 
 def _safe_rel(p: object) -> bool:
@@ -186,6 +194,19 @@ def validate(data: dict, folder: str) -> list[str]:
         out.append("[human] only must be a list of file or field patterns")
     if not isinstance(h.get("ai_drafts"), bool):
         out.append("[human] ai_drafts must be true or false")
+    if not isinstance(h.get("study_drafts", False), bool):
+        out.append("[human] study_drafts must be true or false")
+    if h.get("study_drafts") or "study_dir" in h:
+        sd = h.get("study_dir")
+        if not isinstance(sd, str) or "{task}" not in sd:
+            out.append("[human] study_dir must be a path containing {task}")
+        elif not (sd.startswith("~/") or sd.startswith("/")):
+            out.append("[human] study_dir must be absolute or start with ~/ (outside every task folder)")
+    if not _str_list(h.get("submit_requires", [])) and h.get("submit_requires", []) != []:
+        out.append("[human] submit_requires must be a list of human-only files or fields")
+    captured = (data.get("media") or {}).get("captured_by", "human")
+    if captured not in ("human", "pipeline"):
+        out.append("[media] captured_by must be human or pipeline")
     acts = h.get("actions") or {}
     if not isinstance(acts, dict):
         out.append("[human] actions must be a table")
@@ -235,5 +256,6 @@ def load_profile(profile: str | Path, root: Path = PROFILES_DIR) -> Profile:
                    rv_realm=data["checks"]["rv_realm"], required_files=tuple(data["build"]["required_files"]),
                    stages=stages, tier_rules=TierRules(d["rules"], d["tiers"], [s.name for s in stages]),
                    target=d["target"], human_only=tuple(h.get("only", [])), ai_drafts=h["ai_drafts"],
+                   study_drafts=h.get("study_drafts", False), study_dir=h.get("study_dir", ""),
                    actions=MappingProxyType(dict(h.get("actions") or {})), path=folder, sha256=profile_hash(folder),
                    data=MappingProxyType(data))

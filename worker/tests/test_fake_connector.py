@@ -67,14 +67,19 @@ def test_no_capabilities_means_desk_items_not_errors(tmp_path):
 def test_profile_keeps_person_only_actions_off_the_platform(tmp_path):
     helix = load_profile("helix-swe-multimodal")
     fake = FakeConnector()
-    for cap in ("claim", "submit", "dispute", "message_agent", "run_eval"):
+    for cap in ("dispute", "message_agent"):
         out = call(fake, cap, "task-1", actions=helix.actions)
         assert out.desk_item.kind == f"action:{cap}", cap
+    for cap in ("claim", "submit", "run_eval"):
+        out = call(fake, cap, "task-1", actions=helix.actions)
+        assert out.desk_item.kind == f"approve:{cap}", cap
     assert fake.calls == [] and fake.submitted == [] and fake.claimed == [] and fake.disputes == [] and fake.messages == []
     pkg = tmp_path / "task-1"
     pkg.mkdir()
     (pkg / "task.toml").write_text("x")
-    assert call(fake, "upload", pkg, actions=helix.actions).done
+    assert call(fake, "upload", pkg, actions=helix.actions).desk_item.kind == "approve:upload"
+    assert call(fake, "upload", pkg, actions=helix.actions, approved=True).done
+    assert call(fake, "claim", "idea-1", actions=helix.actions, approved=True).done and fake.claimed
 
 
 def test_approve_mode_waits_for_a_person(tmp_path):

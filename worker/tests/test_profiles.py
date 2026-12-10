@@ -86,18 +86,25 @@ def test_realm_profile_matches_todays_code():
     assert p.is_protected("instruction.md")
 
 
-def test_helix_profile_keeps_people_in_charge():
+def test_helix_profile_follows_the_users_split():
     p = load_profile("helix-swe-multimodal")
     assert (p.platform, p.kind, p.connector, p.mode, p.rv_realm) == ("helix", "swemultimodal", "helix", "assist", "swemultimodal")
     assert p.ai_drafts is False
-    for a in ("claim", "submit", "dispute", "message_agent"):
+    for a in ("claim", "upload", "submit", "author", "run_eval"):
+        assert p.action(a) == "approve", a
+    for a in ("dispute", "message_agent"):
         assert p.action(a) == "human", a
-    assert p.action("upload") == "auto" and p.action("checks") == "auto"
-    for name in ("instruction.md", "environment/media/bug.png", "metadata.reasoning.why_media", "metadata.media_origin",
-                 "rollout_analysis", "review_feedback"):
+    assert p.action("checks") == "auto" and p.action("download") == "auto"
+    for name in ("instruction.md", "metadata.reasoning.why_media", "metadata.media_origin", "rollout_analysis",
+                 "review_feedback"):
         assert p.is_protected(name), name
-    for name in ("solution/gold_patch.diff", "tests/config.json", "environment/Dockerfile"):
+    for name in ("environment/media/bug.png", "solution/gold_patch.diff", "tests/config.json", "environment/Dockerfile"):
         assert not p.is_protected(name), name
+    assert p.data["media"]["captured_by"] == "pipeline" and p.data["media"]["origin_note_by"] == "human"
+    study = p.study_path("pygments-c-lexer")
+    assert study is not None and study.is_absolute() and study.parts[-2:] == ("pygments-c-lexer", "study")
+    assert "helix-tasks" not in study.parts
+    assert p.data["human"]["submit_requires"] == ["instruction.md", "metadata.reasoning"]
     assert p.data["checks"]["blocking_probes"] == ["media-ablation"]
     assert [(s.name, s.models, s.attempts, s.variant) for s in p.stages] == [
         ("frontier", ("opus",), 4, ""), ("no_media", ("opus",), 2, "strip_media"), ("cheap", ("haiku", "luna"), 4, "")]
@@ -133,6 +140,9 @@ def broken(edit) -> list[str]:
     (lambda d: d["human"]["actions"].update(submit="sometimes"), "submit must be one of"),
     (lambda d: d["human"]["actions"].update(teleport="auto"), "not a connector capability"),
     (lambda d: d["human"].update(ai_drafts="yes"), "ai_drafts"),
+    (lambda d: d["human"].update(study_dir="study"), "study_dir"),
+    (lambda d: d["human"].update(study_drafts="yes"), "study_drafts"),
+    (lambda d: d.setdefault("media", {}).update(captured_by="ai"), "captured_by"),
     (lambda d: d["decide"]["rules"].insert(0, {"when": "__import__('os').system('id')", "tier": "HARD"}), "rules:"),
     (lambda d: d["decide"]["rules"].insert(0, {"when": "gpt.passes > 1", "tier": "HARD"}), "not declared"),
     (lambda d: d["decide"]["rules"].insert(0, {"when": "true", "tier": "LEGENDARY"}), "is not one of"),
