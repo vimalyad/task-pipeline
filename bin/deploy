@@ -190,7 +190,7 @@ quiet_default() {
 unit_state() { "${SYSTEMCTL[@]}" show -p ActiveState -p SubState -p MainPID -p NRestarts "$1" | sort | tr '\n' ' '; }
 
 health_default() {
-  local deadline=$((SECONDS + WAIT_S)) port code u before after
+  local deadline=$((SECONDS + WAIT_S)) port code u st before after
   for port in 8080 8090 8081; do
     while :; do
       code=$("${CURL[@]}" -s -o /dev/null -m 5 -w '%{http_code}' "http://127.0.0.1:$port/" 2>/dev/null || true)
@@ -205,11 +205,12 @@ health_default() {
   done
   before=""
   for u in pipeline-worker pipeline-instruction-drafter; do
-    before+="$(unit_state "$u")"
-    if [[ $before != *"ActiveState=active"* ]] || [[ $(unit_state "$u") != *"ActiveState=active"* ]]; then
-      say "   $u is not active"
+    st=$(unit_state "$u")
+    if [[ $st != *"ActiveState=active"* ]]; then
+      say "   $u is not active: $st"
       return 1
     fi
+    before+="$st"
   done
   say "   worker and drafter active; watching them for ${STABLE_S}s"
   sleep "$STABLE_S"
@@ -281,6 +282,19 @@ prepare_slot() {
   [ "$(git -C "$slot" rev-parse HEAD)" = "$sha" ] || return 1
   say "   $slot: $(git -C "$slot" log -1 --format='%h %s' "$sha")"
 }
+
+# built <slot>: the build left everything the services start from
+built() {
+  local f
+  for f in $ARTIFACTS; do
+    if [ ! -e "$1/$f" ]; then
+      say "   $1/$f is missing"
+      return 1
+    fi
+  done
+}
+
+build_step() { hook "${DEPLOY_BUILD:-}" build_default "$1" && built "$1"; }
 
 # The tree of a release is read-only (not .git, the data mount point or the marker), so the idle release stays intact.
 protect_slot() {
@@ -455,7 +469,7 @@ cmd_deploy() {
   step "prepare $idle"
   prepare_slot "$slot" "$sha" || abort deploy "$live" "$idle" "$sha" "$PR" prepare
   step "build $idle"
-  hook "${DEPLOY_BUILD:-}" build_default "$slot" || abort deploy "$live" "$idle" "$sha" "$PR" build
+  build_step "$slot" || abort deploy "$live" "$idle" "$sha" "$PR" build
   step "verify $idle (worker tests, replay check against the new jar)"
   hook "${DEPLOY_VERIFY:-}" verify_default "$slot" || abort deploy "$live" "$idle" "$sha" "$PR" verify
   step "quiet check"
@@ -465,7 +479,7 @@ cmd_deploy() {
 }
 
 cmd_rollback() {
-  local force=0 a live idle slot rc head d f pr
+  local force=0 a live idle slot rc head d pr
   for a in "$@"; do
     case "$a" in
       --force) force=1 ;;
@@ -484,9 +498,7 @@ cmd_rollback() {
   [ "$head" = "$rc" ] || die "refusing: $idle is checked out at $(short "$head"), not at its release $(short "$rc")"
   d=$(drift "$slot")
   [ -z "$d" ] || die "refusing: the $idle tree differs from its commit: $d"
-  for f in $ARTIFACTS; do
-    [ -e "$slot/$f" ] || die "refusing: $idle is missing $f, so its build is not intact"
-  done
+  built "$slot" || die "refusing: $idle is missing part of its build, so it is not intact"
   pr=$(rel "$slot" pr)
   say "   $idle: $(short "$rc"), pull request #$pr, deployed $(rel "$slot" deployed_at)"
 
@@ -724,7 +736,7 @@ cmd_init() {
     [ -f "$ROOT/blue/$f" ] || die "the release $(short "$sha") has no $f: it predates the blue-green layout"
   done
   step "build blue"
-  hook "${DEPLOY_BUILD:-}" build_default "$ROOT/blue" || die "building blue failed"
+  build_step "$ROOT/blue" || die "building blue failed"
   step "verify blue (worker tests, replay check against the new jar)"
   hook "${DEPLOY_VERIFY:-}" verify_default "$ROOT/blue" || die "verifying blue failed"
   step "quiet check"

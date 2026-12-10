@@ -259,6 +259,18 @@ eq "$(live_is)" blue "LIVE"
 hasnt "$(since_mark)" "systemctl" "no systemctl call"
 rm -f "$W/fail-build"
 
+t "deploy stops when the build leaves no jar"
+# shellcheck disable=SC2016 # the stub body expands when the stub runs
+stub build-nojar '
+mkdir -p "$1/worker/.venv/bin" "$1/mcp/.venv/bin" "$1/web/dist"
+touch "$1/worker/.venv/bin/python" "$1/mcp/.venv/bin/python" "$1/web/dist/index.html"'
+mark_calls
+DEPLOY_BUILD="$W/stubs/build-nojar" run_deploy deploy
+eq "$RC" 1 "exit code"
+has "$OUT" "pipeline-api.jar is missing" "reason"
+hasnt "$(since_mark)" "systemctl" "nothing stopped"
+eq "$(live_is)" blue "LIVE"
+
 t "deploy: the quiet check blocks unless --force"
 touch "$W/not-quiet"
 mark_calls
@@ -369,7 +381,7 @@ chmod u+w "$DEPLOY_ROOT/blue/api" "$DEPLOY_ROOT/blue/api/target"
 rm -f "$DEPLOY_ROOT/blue/api/target/pipeline-api.jar"
 run_deploy rollback
 eq "$RC" 1 "exit code (missing build)"
-has "$OUT" "is missing api/target/pipeline-api.jar" "reason (missing build)"
+has "$OUT" "api/target/pipeline-api.jar is missing" "reason (missing build)"
 eq "$(live_is)" green "still green"
 
 t "rollback refuses when running families would not replay on the older code"

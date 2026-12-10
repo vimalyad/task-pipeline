@@ -109,7 +109,7 @@ All commands print each step as they run it. Everything except `status` holds th
 | 1. fetch | `git fetch --prune origin` in the idle slot | stop |
 | 2. gate | The commit is an ancestor of `origin/main`. It belongs to a pull request with `merged_at` set and base `main` (`gh api repos/vimalyad/task-pipeline/commits/<sha>/pulls`). It is not already live. | stop; nothing changed |
 | 3. prepare | Removes the idle slot's marker, makes the slot writable, `git checkout --force --detach <sha>`, `git clean -ffdx` (keeping `data/`, which must be empty and not a mount point), recreates `data/` | stop; the live slot is untouched |
-| 4. build | `npm ci` and `npm run build` in `web/`, `mvn -q -B -DskipTests package` in `api/`, `uv sync --locked --python 3.12` in `worker/` and `mcp/` (with `/opt/pipeline-tools` on `PATH`) | stop |
+| 4. build | `npm ci` and `npm run build` in `web/`, `mvn -q -B -DskipTests package` in `api/`, `uv sync --locked --python 3.12` in `worker/` and `mcp/` (with `/opt/pipeline-tools` on `PATH`). Then checks that the jar, both venvs and `web/dist/index.html` exist. | stop |
 | 5. verify | The worker tests, and the Temporal replay check (`ReplayCheck --running`) against the new jar | stop |
 | 6. quiet | `pipeline_worker.health --quiet` on the live release: no family mid-activity. `--force` skips this check only. | stop |
 | 7. switch | Stops the three timers and any run they started, then the API, worker, drafter and MCP. Runs `pipeline-live switch <idle>`, restarts the proxy, (re)starts the four app services and starts the timers. Kafka, Temporal, Postgres, the tunnel and ngrok keep running. | switch back |
