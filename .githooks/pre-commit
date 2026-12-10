@@ -1,0 +1,29 @@
+#!/bin/bash
+# Branch rules (CONTRIBUTING.md): no commits on main, and none inside a deploy slot. Enabled by core.hooksPath=.githooks.
+deploy_root=${DEPLOY_ROOT:-/home/coder/pipeline-deploy}
+
+explain() {
+  cat >&2 <<'MSG'
+Changes reach the pipeline only as: branch -> pull request -> merge on GitHub -> bin/deploy.
+  git -C /home/coder/pipeline-dev worktree add /home/coder/pipeline-wt/<name> -b <type>/<name> origin/main
+  then commit there, git push -u origin <type>/<name>, gh pr create; merge on GitHub; bin/deploy deploy.
+See CONTRIBUTING.md.
+MSG
+}
+
+top=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+top=$(cd "$top" && pwd -P)
+root=$(cd "$deploy_root" 2>/dev/null && pwd -P) || root=$deploy_root
+case "$top/" in
+  "$root"/*)
+    echo "pre-commit: refusing to commit in $top: the deploy slots only hold merged releases." >&2
+    explain
+    exit 1
+    ;;
+esac
+if [ "$(git symbolic-ref --short -q HEAD)" = main ]; then
+  echo "pre-commit: refusing to commit on main: main changes only through merged pull requests." >&2
+  explain
+  exit 1
+fi
+exit 0

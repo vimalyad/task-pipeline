@@ -1,0 +1,12 @@
+#!/bin/bash
+# Branch rules (CONTRIBUTING.md): main changes only through merged pull requests, never by a push.
+# git passes one line per ref on stdin: <local ref> <local sha> <remote ref> <remote sha>
+status=0
+while read -r local_ref _ remote_ref _; do
+  if [ "$remote_ref" = refs/heads/main ]; then
+    echo "pre-push: refusing to push $local_ref to main. Push a branch and open a pull request (gh pr create);" \
+      "see CONTRIBUTING.md." >&2
+    status=1
+  fi
+done
+exit "$status"
