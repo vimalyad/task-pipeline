@@ -34,7 +34,8 @@ class HarnessRun:
 
 
 def image_tag(task_dir: Path) -> str:
-    return f"helix-local/{Path(task_dir).name[:60].lower()}:latest"
+    from .common import safe_slug, task_name
+    return f"helix-local/{safe_slug(task_name(task_dir), 60)}:latest"
 
 
 def build_image(task_dir: Path, log_dir: Path, tag: str | None = None, timeout: float = 3600, no_cache: bool = False) -> dict:
@@ -106,12 +107,12 @@ def harness_rc_file(hr: HarnessRun) -> Path:
 
 
 def split_ids(base: HarnessRun, gold_runs: list[HarnessRun]) -> dict:
-    """F2P: passes at gold every time, does not pass at base. P2P: passes at base and at gold every time.
+    """F2P: passes at gold every time, does fails at base. P2P: passes at base and at gold every time.
     Tests that flip between gold runs are reported as flaky and left out of both."""
     gold_pass = set.intersection(*(g.passed for g in gold_runs)) if gold_runs else set()
     gold_any = set.union(*(g.passed for g in gold_runs)) if gold_runs else set()
     flaky = sorted(gold_any - gold_pass)
-    f2p = sorted(t for t in gold_pass if base.statuses.get(t) != PASSED)
+    f2p = sorted(t for t in gold_pass if base.statuses.get(t) == FAILED)
     p2p = sorted(t for t in gold_pass if base.statuses.get(t) == PASSED)
     broken_by_gold = sorted(t for t in base.passed if any(g.statuses.get(t) not in (PASSED, None) for g in gold_runs))
     return {"fail_to_pass": f2p, "pass_to_pass": p2p, "flaky": flaky, "broken_by_gold": broken_by_gold,

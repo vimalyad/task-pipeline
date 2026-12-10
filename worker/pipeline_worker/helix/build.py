@@ -321,7 +321,10 @@ def build(pr_url: str, out: Path, engine: AuthoringEngine, *, task: str | None =
             add, cands = cands[:batch], cands[batch:]
             prev_targets, prev_cmd, prev = list(st.test_targets), st.test_cmd, result
             st.test_targets = st.test_targets + add
-            st.test_cmd = dfile.test_cmd(st.runner, st.test_targets)
+            if not isinstance(prev_cmd, str):
+                st.test_targets = prev_targets
+                break
+            st.test_cmd = prev_cmd + " " + " ".join(dfile._q(path) for path in add)
             result, _ = _run_pair(out, st, st.image["tag"], gold, test_paths, work, gold_repeats, f"grow{g}")
             st.rounds.append({"ts": now(), "kind": "grow", "added": add, **result["info"]})
             ok = (set(prev["fail_to_pass"]) <= set(result["fail_to_pass"]) and not result["broken_by_gold"]

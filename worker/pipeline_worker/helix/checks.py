@@ -90,10 +90,11 @@ def rv_stage(task_dir: Path, stage: str, out_dir: Path, *, env: dict | None = No
     t0 = time.time()
     p = run(argv, cwd=Path("/tmp"), env=env or base_env(), timeout=timeout, check=False)
     secrets = [v for k, v in (env or {}).items() if k in ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL")]
-    (out_dir / f"rv-{stage}.json").write_text(p.stdout or "{}")
+    stdout = redact(p.stdout or "{}", secrets)
+    (out_dir / f"rv-{stage}.json").write_text(stdout)
     (out_dir / f"rv-{stage}.err").write_text(redact(p.stderr or "", secrets))
     try:
-        rep = json.loads(p.stdout or "{}")
+        rep = json.loads(stdout)
     except ValueError:
         rep = {"records": [], "error": f"rv printed no JSON (exit {p.returncode})"}
     rep["_seconds"] = round(time.time() - t0, 1)
@@ -133,11 +134,15 @@ def run_checks(task_dir: Path, profile, out_dir: Path, *, stages: list[str] | No
     stages = stages or list(cfg.get("deterministic_stages") or [])
     waivers, pending = waivers_from_profile(profile), pending_human_from_profile(profile)
     rep = CheckReport(task_dir=str(task_dir))
+    if not set(stages) <= set(cfg.get("deterministic_stages", [])):
+        raise ValueError("--stage accepts only deterministic stages; use --llm-backend for judges")
     for st in stages:
         r = rv_stage(task_dir, st, out_dir)
         rep.stages[st] = {"seconds": r["_seconds"], "rc": r["_rc"], "records": len(r.get("records") or []),
                           "error": r.get("error")}
         rep.results += normalise(r, waivers, pending)
+        if not r.get("records"):
+            rep.results.append(CheckResult(f"rv/{st}", "error", True, "no check records", "rv"))
     if llm_backend:
         if llm_backend != "claude-code":
             raise ValueError("judges run only through the gateway with --llm-backend claude-code")

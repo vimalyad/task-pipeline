@@ -41,6 +41,8 @@ def now() -> str:
 
 def task_work_dir(task: str) -> Path:
     """~/helix-work/<task>: scratch space, capture scripts and study packs live here, never inside the task."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,159}", task):
+        raise ValueError("invalid task name")
     return WORK_ROOT / task
 
 

@@ -86,7 +86,7 @@ def test_split_ids_needs_every_gold_run():
     g1 = HarnessRun("gold1", {"a": "PASSED", "b": "PASSED", "c": "PASSED", "d": "PASSED"})
     g2 = HarnessRun("gold2", {"a": "PASSED", "b": "PASSED", "c": "FAILED", "d": "PASSED"})
     ids = split_ids(base, [g1, g2])
-    assert ids["fail_to_pass"] == ["b", "d"] and ids["pass_to_pass"] == ["a"]
+    assert ids["fail_to_pass"] == ["b"] and ids["pass_to_pass"] == ["a"]
     assert ids["flaky"] == ["c"] and ids["broken_by_gold"] == ["c"]
 
 
