@@ -10,6 +10,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import pipeline.workflow.FinalizePackageWorkflowImpl;
 import pipeline.workflow.ResearchScoutWorkflowImpl;
+import pipeline.workflow.SweBuildWorkflowImpl;
 import pipeline.workflow.TaskFamilyWorkflowImpl;
 
 @Configuration
@@ -31,7 +32,7 @@ public class TemporalConfig {
         WorkerFactory factory = WorkerFactory.newInstance(client);
         Worker worker = factory.newWorker(JAVA_QUEUE);
         worker.registerWorkflowImplementationTypes(TaskFamilyWorkflowImpl.class, ResearchScoutWorkflowImpl.class,
-                FinalizePackageWorkflowImpl.class);
+                FinalizePackageWorkflowImpl.class, SweBuildWorkflowImpl.class);
         factory.start();
         return factory;
     }
