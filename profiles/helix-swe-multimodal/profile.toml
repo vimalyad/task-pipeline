@@ -1,0 +1,135 @@
+# Helix (micro1) SWE Multimodal, run in assist mode: the pipeline prepares facts, builds and checks, and a person
+# claims, captures media, writes every human-only text and presses Submit. Source: ~/helix-context (scrape of
+# 2026-12-10), PIPELINE_PLAN.md section 4.3, and rv 0.0.155's swemultimodal realm. Nothing reads this file yet.
+
+[profile]
+schema_version = 1
+id = "helix-swe-multimodal"
+platform = "helix"
+kind = "swemultimodal"              # also the rv realm
+project = "swe_multimodal"          # Helix's own pipeline name
+connector = "helix"
+mode = "assist"
+
+[template]
+source = "helix"                    # the task folder helix task download writes (Harbor schema 1.1)
+rv_realm = "swemultimodal"
+
+[source]
+from = ["helix-seeded-ideas", "merged-prs"]
+duplicate_checks = ["rv check --similarity", "helix: Check existing work"]
+
+[build]
+authoring = "helix-author"          # every file edit inside `helix task author --harness claude --prompt "..."`
+harness = "claude"
+required_files = [
+  "task.toml", "instruction.md", "environment/Dockerfile", "environment/repo", "environment/media",
+  "solution/gold_patch.diff", "solution/solve.sh", "tests/test_patch.diff", "tests/config.json", "tests/test.sh",
+  "tests/log_parsers.py",
+]
+# realm-managed grading files (rv PINNED_HARNESS); never edited
+managed_files = ["tests/test.sh", "tests/helpers/lib.sh", "tests/helpers/apply_agent_patch.py",
+                 "tests/helpers/run_tests.sh", "tests/helpers/score.py", "tests/log_parsers.py", "environment/skills/**"]
+min_pass_to_pass = 15
+agent_timeout_sec = { min = 3600, max = 7200 }
+
+[checks]
+rv_realm = "swemultimodal"
+# `rv check --skip-judges` is NOT honoured by this realm (rv 0.0.155): select stages explicitly
+deterministic_stages = ["metadata", "files", "structure", "repo", "harness", "dynamic"]
+judge_stage = "judgment"            # advisory only
+blocking_probes = ["media-ablation"]
+advisory_probes = ["gameability", "altsolve", "leakage"]
+probe_agent = { harness = "codex", model = "gpt-6.1-sol" }   # pinned by the rv realm, whatever the global mode
+
+[oracle]
+runs = 1
+executor = "docker"                 # rv oracle / helix task oracle locally; Harbor on Daytona also works
+helix_harbor = "0.25.0"
+
+[media]
+dir = "environment/media"
+container_dir = "/media"
+max_file_mib = 25
+max_total_mib = 100
+forbidden_in_names = [" ", "'", "\"", "(", ")", "[", "]"]
+captured_by = "human"               # no AI-made media, nothing from the PR, the issue or the internet
+
+[review]
+policy = "helix-peer-review"
+questions = [
+  "Does the media show the real bug?",
+  "Does the media look real?",
+  "Is the bug realistic?",
+  "Do all correct fixes pass?",
+  "Do wrong or partial fixes fail?",
+  "Do the probe findings hold up?",
+  "Why did each rollout fail?",
+]
+
+[instruction]
+written_by = "human"
+words = { golden_min = 36, golden_max = 160 }
+must_not_mention = ["hidden tests", "the pull request", "the commit", "the fix"]
+
+[evaluate.models]
+opus = { harness = "claude-code", model = "anthropic/claude-opus-5-5" }
+haiku = { harness = "claude-code", model = "anthropic/claude-haiku-5-5" }
+luna = { harness = "codex", model = "openai/gpt-6-luna" }
+
+[[evaluate.stages]]
+name = "frontier"
+models = ["opus"]
+attempts = 4
+
+[[evaluate.stages]]
+name = "no_media"
+models = ["opus"]
+attempts = 2
+variant = "strip_media"
+
+[[evaluate.stages]]
+name = "cheap"
+models = ["haiku", "luna"]
+attempts = 4
+
+[decide]
+tiers = ["READY", "MEDIA_NOT_NEEDED", "TOO_HARD", "TOO_EASY"]
+target = "READY"
+# ready = frontier passes 1-2 of 4 and the no-media runs pass 0 (the seeded ideas' screening target)
+rules = [
+  { when = "no_media.passes > 0", tier = "MEDIA_NOT_NEEDED" },
+  { when = "frontier.passes == 0", tier = "TOO_HARD" },
+  { when = "frontier.passes > 2", tier = "TOO_EASY" },
+  { when = "true", tier = "READY" },
+]
+
+[human]
+only = ["instruction.md", "metadata.reasoning.*", "environment/media/**", "metadata.media_origin",
+        "rollout_analysis", "review_feedback"]
+ai_drafts = false
+
+# claim, submit, dispute and the Helix Agent stay with the person; run_eval (helix task run, tracked) records results
+# on Helix and is kept human until decided otherwise.
+[human.actions]
+claim = "human"
+submit = "human"
+dispute = "human"
+message_agent = "human"
+run_eval = "human"
+upload = "auto"
+download = "auto"
+checks = "auto"
+eval_results = "auto"
+feedback = "auto"
+author = "auto"
+list_ideas = "auto"
+
+[human.reasoning]                   # the six Metadata answers, written by the author in their own words
+questions = ["What this task requires", "Why it's non-trivial", "Why the media is necessary", "The correct change",
+             "How the change is tested", "How the media was made"]
+
+[limits]
+unfinished_claims = 3
+trainer_hours_per_task = 5
+helix_rollouts = { cheap = 4, frontier = 4, retries_per_attempt = 2 }
