@@ -1,0 +1,34 @@
+{
+  "args": [
+    2
+  ],
+  "capability": "list_ideas",
+  "command": [],
+  "expect": [
+    {
+      "idea_ref": "idea-101",
+      "title": "Chart labels overlap after resize"
+    },
+    {
+      "idea_ref": "idea-102",
+      "title": "Lexer drops a comment after #include"
+    }
+  ],
+  "kwargs": {},
+  "note": "FakeConnector has no transport: raw is the scripted answer it is built with, in normalised form.",
+  "raw": [
+    {
+      "idea_ref": "idea-101",
+      "title": "Chart labels overlap after resize"
+    },
+    {
+      "idea_ref": "idea-102",
+      "title": "Lexer drops a comment after #include"
+    },
+    {
+      "idea_ref": "idea-103",
+      "title": "Filter region clipped when transformed"
+    }
+  ],
+  "returncode": 0
+}
