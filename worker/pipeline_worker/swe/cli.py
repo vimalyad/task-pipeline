@@ -5,6 +5,7 @@
   capture    run the capture recipe in a network-less container; --accept files the reviewed media
   prescreen  Harbor on Daytona, models on Bedrock only         study    study pack outside the task
   desk       what is left for the person                       ideas    rank the platform's seeded ideas
+  feedback   report saved checks and review points offline
   status     read-only `helix status`
   claim / upload / submit   through platforms.call(): desk items unless --approved is given by a person
 
@@ -160,6 +161,18 @@ def cmd_action(a) -> int:
     return 2
 
 
+def cmd_feedback(a) -> int:
+    from .feedback import IntakeError, report
+
+    try:
+        result = report(a.task, a.checks, a.feedback)
+    except IntakeError as e:
+        print(f"feedback intake: {e}", file=sys.stderr)
+        return 2
+    print(json.dumps(result, indent=2))
+    return 0
+
+
 def cmd_status(a) -> int:
     from ..platforms.helix import redact_account
     out = call(_connector(), Capability.STATUS, Path(a.task_dir) if a.task_dir else None, actions=_profile().actions)
@@ -231,6 +244,12 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("task_dir")
     s.add_argument("--task")
     s.set_defaults(fn=cmd_desk)
+
+    s = sub.add_parser("feedback", help="report saved checks and feedback offline as JSON")
+    s.add_argument("--task", required=True, help="stable local label for these inputs (not a task path)")
+    s.add_argument("--checks", type=Path, help="saved JSON all-stage check results")
+    s.add_argument("--feedback", type=Path, help="saved JSON array of normalized review points")
+    s.set_defaults(fn=cmd_feedback)
 
     s = sub.add_parser("ideas", help="rank the seeded ideas")
     s.add_argument("--ideas-dir", default=str(data_dir() / "ideas"))
