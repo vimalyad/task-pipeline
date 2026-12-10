@@ -1,5 +1,10 @@
-# Runtime state: task versions, Harbor jobs, Kafka log, Temporal history, stores, logs
+# Runtime state: task versions, Harbor jobs, Kafka log, Temporal history, stores, logs. In a deploy slot data/ is the
+# empty mount point of /home/coder/pipeline-data.
 /data/
+
+# Release marker of a deploy slot (bin/deploy)
+/.release
+/.release.*
 
 # Secrets and local environment files
 *.env
