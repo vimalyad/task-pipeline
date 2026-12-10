@@ -1,0 +1,117 @@
+schema_version = "1.1"
+
+[task]
+name = "swemultimodal/__ID__"
+description = ""
+keywords = []
+authors = []
+
+[metadata]
+source = "m1-rl-envs"
+environment_id = "swemultimodal"
+task_id = ""
+instance_id = "__ID__"
+# swemultimodal vendors the repo under environment/repo/, so `repo` is the task slug
+# (== instance_id), not an upstream URL.
+repo = "__ID__"
+# Upstream SHA the task is based on — documentary; may stay blank. If set,
+# use the full 40-char SHA (e.g. `git rev-parse <commit>`).
+base_commit = ""
+repo_language = "python"
+# Change type for this task — one of: bug_fix, feature, refactor, performance.
+category = ""
+# Within-category sub-type (required). Valid values depend on `category`:
+#   bug_fix     -> logic, validation, interface_type, concurrency, memory
+#   feature     -> new_api, extend, data_structure, algorithm, ui, i18n
+#   performance -> complexity, caching, data_structure, parallelism, io
+#   refactor    -> decomposition, interface_evolution, extraction, relocation, hierarchy, removal
+subcategory = ""
+
+[verifier]
+timeout_sec = 3000.0
+environment_mode = "separate"
+
+[[verifier.collect]]
+command = "git -C /app add -A && git -C /app diff --binary --cached $(git -C /app rev-list --max-parents=0 HEAD | tail -1) > /logs/artifacts/model.patch"
+
+[agent]
+# One to two hours, enforced by `swemultimodal/agent-timeout-in-range`. Size it to the
+# work inside that band; the default is the ceiling.
+timeout_sec = 7200.0
+# While the agent runs it can reach only model APIs, so it cannot look up
+# the upstream fix online. Agent setup and the verifier keep the public
+# [environment] network. Confirm that the evaluation backend enforces this allowlist.
+network_mode = "allowlist"
+allowed_hosts = [
+  # Anthropic API and Claude Code subscription login/token refresh
+  "api.anthropic.com",
+  "claude.ai",
+  "claude.com",
+  "platform.claude.com",
+  "console.anthropic.com",
+  # OpenAI API and ChatGPT login (Codex and OpenCode)
+  "api.openai.com",
+  "chatgpt.com",
+  "auth.openai.com",
+  # OpenRouter
+  "openrouter.ai",
+  # OpenCode's hosted model provider (Zen/Go)
+  "opencode.ai",
+  # DeepSeek
+  "api.deepseek.com",
+  # Google Gemini and Vertex AI
+  "generativelanguage.googleapis.com",
+  "aiplatform.googleapis.com",
+  "us-central1-aiplatform.googleapis.com",
+  "us-east5-aiplatform.googleapis.com",
+  "europe-west1-aiplatform.googleapis.com",
+  "oauth2.googleapis.com",
+  # xAI
+  "api.x.ai",
+  # Mistral
+  "api.mistral.ai",
+  # Groq
+  "api.groq.com",
+  # Together
+  "api.together.xyz",
+  # Fireworks
+  "api.fireworks.ai",
+  # Cerebras
+  "api.cerebras.ai",
+  # Moonshot (Kimi)
+  "api.moonshot.ai",
+  # Z.ai (GLM)
+  "api.z.ai",
+  "open.bigmodel.cn",
+  # Alibaba (Qwen)
+  "dashscope.aliyuncs.com",
+  "dashscope-intl.aliyuncs.com",
+  # MiniMax
+  "api.minimax.io",
+  # Cohere
+  "api.cohere.com",
+  # Azure OpenAI
+  "*.openai.azure.com",
+  # AWS Bedrock
+  "bedrock-runtime.us-east-1.amazonaws.com",
+  "bedrock-runtime.us-west-2.amazonaws.com",
+]
+
+[environment]
+build_timeout_sec = 1800.0
+cpus = 1
+memory_mb = 12288
+storage_mb = 10240
+gpus = 0
+# Public baseline for agent setup and the verifier. [agent] narrows it.
+allow_internet = true
+mcp_servers = []
+# Realm-managed: the Dockerfile copies environment/skills/ here, and harbor
+# hands it to the agent as its skills. Do not change.
+skills_dir = "/opt/helix-skills"
+
+[verifier.env]
+
+[environment.env]
+
+[solution.env]

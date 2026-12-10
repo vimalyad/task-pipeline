@@ -1,0 +1,7 @@
+# The golden recovery patch. Applied by solution/solve.sh (via `git apply`,
+# falling back to `patch -p1`) against the repo as the agent first sees it. It
+# must turn config.json::fail_to_pass green while keeping pass_to_pass green.
+# Production code only — hidden tests live in tests/test_patch.diff. Generate
+# it from your fix, e.g.:
+#   git diff > solution/gold_patch.diff
+# Replace this file with that diff (these comment lines are a placeholder).
