@@ -425,6 +425,8 @@ export const EVENT_TYPES: Record<string, EventTypeInfo> = {
   "proposal.approved": { label: "An idea was approved", kind: "you" },
   "proposal.commented": { label: "An idea was sent back for changes", kind: "you" },
   "proposal.rejected": { label: "An idea was rejected", kind: "you" },
+  "desk.item.created": { label: "Something was put on your desk", kind: "you" },
+  "desk.item.resolved": { label: "A desk item was approved, done, dismissed or reopened", kind: "you" },
 };
 export const eventTypeInfo = (type: string): EventTypeInfo => {
   if (EVENT_TYPES[type]) return EVENT_TYPES[type];
