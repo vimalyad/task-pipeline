@@ -404,6 +404,23 @@ files in every later release: Flyway refuses to start when an applied migration'
   `profile.pin_failed`, `tier.shadow_error` and `tier.shadow_mismatch` notifications. The workflow's tier still
   decides; a mismatch is a reason to look into the profile, not to release a hold.
 
+### Checks after deploying the profile-driven ladder
+
+This release needs the V10 and V11 release above. It changes no schema.
+
+- The verify step's replay check (`ReplayCheck --running`) passes: every running family replays on the new jar. Those families
+  have no `profile` in their input, so they keep the built-in ladder (`runLadder`, `computeTier`) until they finish.
+- The first family created after the switch has a pinned ladder in its input:
+  `select approach->'profile'->>'id', approach->'profile'->>'sha256', jsonb_array_length(approach->'profile'->'ladder'->'stages') from families where id = '<id>'`
+  gives `realm-terminalcraft`, the family's `profile_sha256`, and 4.
+- Its ladder runs as before: the stage events say `ladder vN: luna + haiku`, then `sol` and `opus` when they are needed.
+- Its first `tier.decided` gets a `tier.shadow` with `match=true`, `pinned=true` and the family's `profile_sha256`:
+  `select payload->>'match', payload->>'pinned', payload->>'profile_sha256' from events where type = 'tier.shadow' and family_id = '<id>'`.
+  `match=false` or a `tier_undecided` key in the `tier.decided` payload means the profile and the built-in rules disagree:
+  look into the profile before more families start.
+- A rollback is safe for the Realm profile: the older jar skips the `profile-ladder` version marker and continues a pinned family
+  on `runLadder`, which makes the same calls.
+
 ## Tests
 
 ```sh

@@ -834,19 +834,36 @@ gate still asks the human for it. Queue items 6 and 7 (`resume:legacy-aieval-tra
 Backups of the files this work changed: `data/backups/pre-reflib/`.
 
 ## Profiles, pinning and the shadow tier check
-A profile (`profiles/<id>/profile.toml`, one per platform and task kind) holds a platform's rules as data. Today it changes
-nothing the workflow does; the Java code still decides. What it adds:
-- **Pinning.** `FamilyService.create` publishes `family.profile {profile_id, profile_sha256}` right after `family.created`. New families
+A profile (`profiles/<id>/profile.toml`, one per platform and task kind) holds a platform's rules as data. A family pinned to a
+profile runs that profile's model ladder and tier rules; everything else still comes from the code. What it adds:
+- **Pinning.** `FamilyService.create` pins the family before it starts the workflow and passes the pin in the workflow input as
+  `profile {id, sha256, ladder}`. It publishes `family.profile {profile_id, profile_sha256}` right after `family.created`. New families
   get `pipeline.default-profile` from `application.yml` (`realm-terminalcraft`). The hash is the one `profile_hash()` computes in
   `worker/pipeline_worker/platforms/profile.py`. A copy of every pinned profile is kept write-once in `data/store/profiles/<sha256>/`.
   The pin lives in `families.profile_id` and `families.profile_sha256` (Flyway `V10`) and is written once. NULL means a family from
   before profiles, whose tiers come from the Java rules only. A pin that fails leaves NULL and raises `profile.pin_failed`.
+- **Profile-driven ladder.** A run whose input has `profile.ladder` runs `TaskFamilyWorkflowImpl.runProfileLadder` instead of
+  `runLadder`, behind `Workflow.getVersion("profile-ladder")`. The ladder is `pipeline.profile.LadderSpec`, built from
+  `[[evaluate.stages]]` and the `[decide]` tiers and rules: stages in order; stages of one `group` side by side in parallel; a stage
+  runs only when its `run_if` holds on the stages of earlier steps (a `run_if` that names a stage which never ran is false); each
+  stage stops once its passes exceed `stop_when_passes_exceed`; the tier is the first rule that holds (`TierRules`, the Java twin of
+  `worker/pipeline_worker/platforms/tiers.py`). Every stage goes through `callStage`, so replacement rounds, usage-limit waits and
+  the inconclusive error hold work as before. `rerun_ladder_stage` takes a group or a stage outside any group (`luna_haiku`, `sol`,
+  `opus` for Realm) and decides the new tier with the same rules. Unpinned families, every run started before the deploy and
+  every history recorded before it keep `runLadder` and `computeTier`. For `realm-terminalcraft` the two ladders make the same
+  activity calls, in the same order, with the same early stops, and reach the same tier: `ProfileLadderWorkflowTest` runs both in a
+  Temporal test environment on every stored ladder and a grid of outcomes, and `LadderSpecTest` checks every outcome of every stage.
+  The workflow only runs ladders it can run the same way: one model per stage, no `variant`, tiers that `decide()` knows, each
+  group's stages next to each other. A profile that breaks one of these is not pinned (`profile.pin_failed`), so its families
+  keep the built-in ladder. A ladder the rules cannot decide (a stage the rules need was skipped by its `run_if`) gets tier `NONE`
+  and `tier_undecided {rule, missing_stage}`, which the shadow check reports.
 - **Shadow tier check.** After each `tier.decided`, `pipeline.profile.TierShadow` decides the same ladder again with the pinned
   profile's `[decide] rules`; families without a pin use the current default profile. It records
   `tier.shadow {java, profile, match, java_rules, rule, missing_stage?, profile_id, profile_sha256, pinned, decided_event}`.
   The rules match when the tiers are equal, or when neither the profile nor `computeTier` can decide (a stage they need never ran).
   A mismatch raises the `tier.shadow_mismatch` notification (error). A check that cannot run raises `tier.shadow_error` (warn).
-  The workflow's tier always stands. The Java evaluator (`TierRules`) is held to the Python one by
+  The workflow's tier always stands. For a pinned family the workflow's tier comes from the same rules, so `match=false` means the
+  pinned rules and `computeTier` disagree. The Java evaluator (`TierRules`) is held to the Python one by
   `worker/tests/fixtures/tier_expr_cases.json`. Rewrite that file with `uv run python tests/test_tier_parity.py` after changing either one.
 - **Submissions.** `micro1_submissions.platform` (default `realm`) and `external_id` (the platform's own task id; for Realm,
   `realm_task_id`) come from Flyway `V11`. `GET /api/families/{id}/micro1` and `GET /api/lessons/calibration` return both fields.
