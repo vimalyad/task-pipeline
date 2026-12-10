@@ -1,0 +1,302 @@
+#!/usr/bin/python3 -I
+"""pipeline-sbx: root helper that runs one pipeline agent step in a bubblewrap sandbox as the unprivileged user taskbot (G40).
+
+Installed root-owned at /usr/local/sbin/pipeline-sbx; the worker (user coder) calls it through sudo (sudoers drop-in
+/etc/sudoers.d/pipeline-sbx). Source: ~/pipeline/deploy/sandbox/pipeline-sbx (reinstall with deploy/sandbox/install.sh).
+
+  pipeline-sbx exec <run_id> [--secrets-file <path>]
+                                           run the step described by /srv/pipeline-sbx/runs/<run_id>/spec.json (execs bwrap)
+  pipeline-sbx sync <run_id> <idx> <dest>  copy the run's writable folder w<idx> back to <dest> (rsync --safe-links, owner coder)
+  pipeline-sbx kill-pg <pgid> <signal>     signal a process group started by "pipeline-sbx exec" (worker cancellation/timeout)
+  pipeline-sbx cleanup <run_id>            delete the run folder (its files belong to taskbot)
+  pipeline-sbx selftest                    print what the sandbox exposes (no agent)
+
+The spec names the command, its working directory, which environment variables to pass (the secret values come from a
+0600 JSON file owned by the calling user in SECRETS_DIR, named by --secrets-file and deleted as soon as it is read, so they
+never appear in sudo's argv or environment, which sudo logs; the old sudo --preserve-env route still works), read-only binds (only from ALLOWED_RO roots, never from DENIED
+roots), writable binds (only folders inside the run folder) and whether the step has network. Everything else of the host
+is invisible: /home is an empty tmpfs, so ~/.config, ~/.codex, ~/.claude*, ~/pipeline/data, other families and ~/evals/tasks
+do not exist inside. The step runs in its own PID, IPC and UTS namespaces, with no capabilities and no_new_privs.
+"""
+import json
+import os
+import pwd
+import re
+import signal
+import stat
+import subprocess
+import sys
+
+ROOT = "/srv/pipeline-sbx"
+RUNS = ROOT + "/runs"
+CACHE = ROOT + "/cache"
+USER = "taskbot"
+BWRAP = "/usr/bin/bwrap"
+SETPRIV = "/usr/bin/setpriv"
+RUN_RE = re.compile(r"^[A-Za-z0-9._-]{1,160}$")
+HOME_IN = "/home/agent"
+PLAIN_HOME = "/home/dev"     # spec "plain": true (rv sessions): neutral home, host name and environment
+
+# Read-only binds may only come from these host trees (realpath, after resolving symlinks) ...
+ALLOWED_RO = [
+    "/home/coder/evals/reference",                       # the curated reference library
+    "/home/coder/pipeline/config/AGENT_GUIDE.md",
+    "/home/coder/pipeline/config/template",
+    "/home/coder/pipeline/config/dryrun",                # dry-run fixture (mock engines)
+    "/home/coder/authoring",                             # version folders of families built inside rv
+    "/home/coder/pipeline/data/tasks",                   # spec / parent versions of the family being built (bound per path)
+    "/home/coder/pipeline/data/jobs",                    # revise evidence: the named job folders only
+    "/home/coder/pipeline/data/store/instructions",      # the human instruction of the parent version (read only)
+    "/home/coder/pipeline/data/store/datasets",
+    "/home/coder/pipeline/data/qc-venv",                 # Python 3.12 + numpy/scipy/pandas
+    "/home/coder/pipeline/data/dryrun/partials",         # dry-run copies of partial builds
+    "/home/coder/evals/tasks/archive/iterations",        # resume_from sources (partial builds)
+    "/home/coder/runs/new-tasks",                        # same, through the compatibility symlink
+    "/home/coder/pipeline/worker/pipeline_worker/sbx_mock_agent.py",
+    "/opt/pipeline-tools/node",
+    "/home/coder/.npm-global",                           # codex
+    "/home/coder/.local/share/claude/versions",          # claude (native binary)
+    "/home/coder/.local/bin/uv",
+    "/home/coder/.opencode/bin/opencode",                # opencode (rv_build: build steps recorded as rv sessions)
+    "/home/coder/.local/share/uv/python",
+]
+# ... and never from these (checked after ALLOWED_RO, so a broader allowed root cannot reach them).
+DENIED = [
+    "/home/coder/.config", "/home/coder/.codex", "/home/coder/.claude", "/home/coder/.claude.json", "/home/coder/.ssh",
+    "/home/coder/pipeline/data/store/agents", "/home/coder/pipeline/data/store/qc", "/home/coder/pipeline/data/logs",
+    "/home/coder/pipeline/data/dryrun/token", "/home/coder/evals/tasks/ready", "/home/coder/evals/tasks/active",
+    "/root", "/etc/shadow", "/etc/sudoers", "/etc/sudoers.d",
+]
+SYNC_DEST_RE = re.compile(r"^(/home/coder/pipeline/data/tasks/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*"
+                          r"|/home/coder/authoring/[A-Za-z0-9._-]+/v[0-9]+"
+                          r"|/tmp/pipeline-(research|qc)/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)$")
+DST_OK = re.compile(r"^/(home|tmp|opt|work|srv)(/[A-Za-z0-9._@+=,:~-]+)*$")
+ENV_KEY = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
+SECRETS_DIR = "/home/coder/pipeline/data/run/sbx-secrets"
+SECRETS_RE = re.compile(r"^[A-Za-z0-9._-]{1,200}\.json$")
+SYSTEM_RO = ["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/etc"]
+
+
+def die(msg, code=97):
+    sys.stderr.write("pipeline-sbx: " + msg + "\n")
+    sys.exit(code)
+
+
+def under(path, roots):
+    return any(path == r or path.startswith(r.rstrip("/") + "/") for r in roots)
+
+
+def run_dir(run_id):
+    if not RUN_RE.match(run_id or ""):
+        die("bad run id")
+    d = os.path.join(RUNS, run_id)
+    if os.path.islink(d) or not os.path.isdir(d):
+        die("no run folder " + d)
+    return d
+
+
+def load_spec(rd):
+    fd = os.open(os.path.join(rd, "spec.json"), os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(fd) as f:
+        return json.load(f)
+
+
+def chown_tree(top, uid, gid):
+    for dirpath, dirnames, filenames in os.walk(top, followlinks=False):
+        os.lchown(dirpath, uid, gid)
+        for n in dirnames + filenames:
+            os.lchown(os.path.join(dirpath, n), uid, gid)
+
+
+def check_dst(dst):
+    if not isinstance(dst, str) or not DST_OK.match(dst) or "/../" in dst + "/" or "/./" in dst + "/":
+        die("bad sandbox path %r" % (dst,))
+    return dst
+
+
+def build_argv(rd, spec, uid, gid):
+    a = [BWRAP, "--die-with-parent", "--new-session", "--unshare-pid", "--unshare-ipc", "--unshare-uts",
+         "--unshare-cgroup-try", "--hostname", "workstation" if spec.get("plain") else "sandbox"]
+    if not spec.get("net", True):
+        a.append("--unshare-net")
+    for p in SYSTEM_RO:
+        if os.path.exists(p):
+            a += ["--ro-bind", p, p] if not os.path.islink(p) else ["--symlink", os.readlink(p), p]
+    resolv = os.path.realpath("/etc/resolv.conf")
+    if resolv.startswith("/run/") and os.path.exists(resolv):
+        a += ["--ro-bind", os.path.dirname(resolv), os.path.dirname(resolv)]
+    a += ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/home", "--tmpfs", "/opt", "--tmpfs", "/srv", "--tmpfs", "/var"]
+    home_in = PLAIN_HOME if spec.get("plain") else HOME_IN
+    for sub, dst in (("tmp", "/tmp"), ("tmp", "/var/tmp"), ("home", home_in)):
+        p = os.path.join(rd, sub)
+        os.makedirs(p, exist_ok=True)
+        a += ["--bind", p, dst]
+    if spec.get("cache", True) and os.path.isdir(CACHE):
+        a += ["--bind", CACHE, "/srv/cache"]
+    binds = []
+    for item in spec.get("rw") or []:
+        src, dst = os.path.realpath(os.path.join(rd, item[0])), check_dst(item[1])
+        if not src.startswith(rd + "/") or not os.path.isdir(src):
+            die("writable source must be a folder inside the run: %r" % (item[0],))
+        binds.append((dst, "--bind", src))
+    for item in spec.get("ro") or []:
+        src, dst = os.path.realpath(item[0]), check_dst(item[1])
+        if not os.path.exists(src):
+            continue
+        if not under(src, ALLOWED_RO) or under(src, DENIED):
+            die("read-only source not allowed: %r" % (item[0],))
+        binds.append((dst, "--ro-bind", src))
+    # parents first, so a nested bind lands inside its parent's bind
+    for dst, kind, src in sorted(binds, key=lambda b: (b[0].count("/"), b[0])):
+        a += [kind, src, dst]
+    cwd = check_dst(spec.get("cwd") or home_in)
+    a += ["--chdir", cwd, "--", SETPRIV, "--reuid=%d" % uid, "--regid=%d" % gid, "--clear-groups", "--no-new-privs", "--"]
+    # (util-linux 2.34 cannot drop "all" caps by name; the uid change from 0 clears the effective, permitted and ambient
+    #  sets, and no_new_privs stops setuid/file-capability binaries from regaining any.)
+    argv = spec.get("argv") or []
+    if not argv or not all(isinstance(x, str) for x in argv):
+        die("spec has no command")
+    return a + argv
+
+
+def read_secrets_file(path):
+    """The step's secrets: a regular 0600 file owned by the calling user (SUDO_UID), directly in SECRETS_DIR, no symlink.
+    Deleted after reading. Returns {KEY: value}."""
+    if not isinstance(path, str) or os.path.dirname(path) != SECRETS_DIR or not SECRETS_RE.match(os.path.basename(path)):
+        die("secrets file must be %s/<name>.json" % SECRETS_DIR)
+    if os.path.realpath(SECRETS_DIR) != SECRETS_DIR:
+        die("secrets folder must not be a symlink")
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError as e:
+        die("cannot open secrets file: %s" % e.strerror)
+    try:
+        st = os.fstat(fd)
+        caller = int(os.environ.get("SUDO_UID", "-1"))
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != caller or (st.st_mode & 0o077) or st.st_nlink != 1:
+            die("secrets file must be a regular 0600 file owned by the caller")
+        with os.fdopen(fd) as f:
+            fd = None
+            data = json.load(f)
+    finally:
+        if fd is not None:
+            os.close(fd)
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+    if not isinstance(data, dict):
+        die("secrets file must hold a JSON object")
+    return {k: v for k, v in data.items() if isinstance(k, str) and ENV_KEY.match(k) and isinstance(v, str)}
+
+
+def clean_env(spec, secrets=None):
+    env = {"HOME": HOME_IN, "USER": USER, "LOGNAME": USER, "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "TMPDIR": "/tmp",
+           "PATH": spec.get("path") or "/usr/local/bin:/usr/bin:/bin", "PIPELINE_SANDBOX": "1"}
+    if spec.get("plain"):
+        env["HOME"] = PLAIN_HOME
+        del env["PIPELINE_SANDBOX"]
+    for k, v in (spec.get("env") or {}).items():          # non-secret values (paths, flags) from the spec
+        if ENV_KEY.match(k) and isinstance(v, str) and k not in ("HOME", "PATH"):
+            env[k] = v
+    for k in spec.get("env_from_caller") or []:          # secrets: from the secrets file (or the caller's environment), never the spec
+        if ENV_KEY.match(k) and secrets is not None and k in secrets:
+            env[k] = secrets[k]
+        elif ENV_KEY.match(k) and k in os.environ:
+            env[k] = os.environ[k]
+    return env
+
+
+def cmd_exec(run_id, secrets_file=None):
+    rd = run_dir(run_id)
+    secrets = read_secrets_file(secrets_file) if secrets_file is not None else None
+    spec = load_spec(rd)
+    pw = pwd.getpwnam(USER)
+    for sub in ["tmp", "home"] + [item[0] for item in spec.get("rw") or []]:
+        p = os.path.realpath(os.path.join(rd, sub))
+        if p.startswith(rd + "/"):
+            os.makedirs(p, exist_ok=True)
+            chown_tree(p, pw.pw_uid, pw.pw_gid)
+    os.chmod(os.path.join(rd, "tmp"), 0o1777)
+    argv = build_argv(rd, spec, pw.pw_uid, pw.pw_gid)
+    env = clean_env(spec, secrets)
+    os.execve(BWRAP, argv, env)
+
+
+def cmd_sync(run_id, idx, dest):
+    rd = run_dir(run_id)
+    spec = load_spec(rd)
+    rw = spec.get("rw") or []
+    i = int(idx)
+    if i < 0 or i >= len(rw):
+        die("no writable folder %s" % idx)
+    src = os.path.realpath(os.path.join(rd, rw[i][0]))
+    dest = os.path.realpath(dest)
+    # a destination is one family folder (or a folder below it) or one research / QC scratch folder, never a whole root
+    if not src.startswith(rd + "/") or not SYNC_DEST_RE.match(dest) or under(dest, DENIED):
+        die("sync not allowed: %s -> %s" % (src, dest))
+    opts = (rw[i][2] if len(rw[i]) > 2 and isinstance(rw[i][2], dict) else {})
+    cmd = ["rsync", "-rlt", "-o", "-g", "--safe-links", "--no-specials", "--no-devices", "--chown=coder:coder", "--chmod=ug-s,go-w,u+rwX"]
+    if opts.get("delete", True):
+        cmd.append("--delete")
+    for ex in opts.get("exclude") or []:
+        cmd.append("--exclude=" + str(ex))
+    os.makedirs(dest, exist_ok=True)
+    r = subprocess.run(cmd + [src + "/", dest + "/"])
+    sys.exit(r.returncode)
+
+
+def cmd_kill_pg(pgid, sig):
+    pgid = int(pgid)
+    sig = getattr(signal, "SIG" + sig.upper().replace("SIG", ""), None)
+    if pgid <= 1 or sig is None:
+        die("bad arguments")
+    try:
+        cl = open("/proc/%d/cmdline" % pgid, "rb").read().split(b"\0")
+    except Exception:
+        sys.exit(0)                                       # already gone
+    joined = b" ".join(cl)
+    if b"/usr/local/sbin/pipeline-sbx" not in joined and b"bwrap" not in joined:
+        die("process group %d was not started by pipeline-sbx" % pgid)
+    try:
+        os.killpg(pgid, sig)
+    except ProcessLookupError:
+        pass
+    # anything of that run still alive outside the group (setsid inside the sandbox) dies with bwrap (die-with-parent)
+    sys.exit(0)
+
+
+def cmd_cleanup(run_id):
+    rd = run_dir(run_id)
+    subprocess.run(["rm", "-rf", "--one-file-system", "--", rd])
+
+
+def cmd_selftest():
+    print(json.dumps({"user": USER, "uid": pwd.getpwnam(USER).pw_uid, "bwrap": os.path.exists(BWRAP), "allowed_ro": ALLOWED_RO,
+                      "denied": DENIED, "runs": RUNS}, indent=1))
+
+
+def main(argv):
+    if os.geteuid() != 0:
+        die("must run as root (sudo)")
+    if not argv:
+        die(__doc__.strip().splitlines()[0])
+    c, rest = argv[0], argv[1:]
+    if c == "exec" and len(rest) == 1:
+        cmd_exec(rest[0])
+    elif c == "exec" and len(rest) == 3 and rest[1] == "--secrets-file":
+        cmd_exec(rest[0], rest[2])
+    elif c == "sync" and len(rest) == 3:
+        cmd_sync(*rest)
+    elif c == "kill-pg" and len(rest) == 2:
+        cmd_kill_pg(*rest)
+    elif c == "cleanup" and len(rest) == 1:
+        cmd_cleanup(rest[0])
+    elif c == "selftest":
+        cmd_selftest()
+    else:
+        die("usage: exec <run> [--secrets-file <path>] | sync <run> <idx> <dest> | kill-pg <pgid> <sig> | cleanup <run> | selftest")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

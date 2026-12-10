@@ -1,0 +1,1 @@
+- (example) one fact the human-written instruction.md must state, per bullet

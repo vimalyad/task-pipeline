@@ -1,0 +1,45 @@
+server:
+  port: 8080
+  address: 127.0.0.1
+spring:
+  datasource:
+    url: jdbc:postgresql://127.0.0.1:5432/pipeline
+    username: pipeline
+    password: ${PG_PASSWORD}
+  kafka:
+    bootstrap-servers: 127.0.0.1:9092
+    consumer:
+      group-id: pipeline-api
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    producer:
+      acks: all
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      properties:
+        enable.idempotence: true
+    listener:
+      ack-mode: record
+  servlet:
+    multipart:
+      max-file-size: 2GB
+      max-request-size: 2GB
+  web:
+    resources:
+      static-locations: file:/home/coder/pipeline/web/dist/
+  mvc:
+    async:
+      request-timeout: -1
+pipeline:
+  data-dir: /home/coder/pipeline/data
+  config-dir: /home/coder/pipeline/config
+  temporal-target: 127.0.0.1:7233
+  dashboard-user: ${DASHBOARD_USER:task-gen}
+  dashboard-password: ${DASHBOARD_PASSWORD}
+  session-secret: ${SESSION_SECRET}
+logging:
+  level:
+    io.temporal: WARN
+    org.apache.kafka: WARN

@@ -1,0 +1,28 @@
+#!/bin/sh
+# pipeline-sbx-net: egress rules for the sandbox user taskbot (G40). Applied at boot by pipeline-sbx-net.service.
+# taskbot keeps the internet (model APIs, dataset downloads, web research) but cannot reach anything on this host or the
+# private network: Postgres 5432, Kafka 9092/9093, Temporal 7233 and its dynamic ports, the API 8080, MCP 8090, Caddy 8081,
+# code-server, the Coder agent, the EC2 metadata service. Exceptions: DNS to systemd-resolved (127.0.0.53:53) and loopback
+# ports 20000-29999 (below the kernel's ephemeral range 32768-60999, unused by host services), so a task's own local test
+# server works. Re-running the script replaces the rules (idempotent).
+set -e
+U=taskbot
+C=PIPELINE-SBX
+for T in iptables ip6tables; do
+  $T -w -D OUTPUT -m owner --uid-owner $U -j $C 2>/dev/null || true
+  $T -w -F $C 2>/dev/null || $T -w -N $C
+done
+iptables -w -A $C -d 127.0.0.53/32 -p udp --dport 53 -j RETURN
+iptables -w -A $C -d 127.0.0.53/32 -p tcp --dport 53 -j RETURN
+iptables -w -A $C -d 127.0.0.0/8 -p tcp --dport 20000:29999 -j RETURN
+iptables -w -A $C -d 127.0.0.0/8 -p udp --dport 20000:29999 -j RETURN
+for NET in 127.0.0.0/8 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10 224.0.0.0/4 0.0.0.0/8; do
+  iptables -w -A $C -d $NET -j REJECT
+done
+ip6tables -w -A $C -d ::1/128 -p tcp --dport 20000:29999 -j RETURN
+for NET in ::1/128 fc00::/7 fe80::/10 ff00::/8 ::ffff:0:0/96; do
+  ip6tables -w -A $C -d $NET -j REJECT
+done
+for T in iptables ip6tables; do
+  $T -w -I OUTPUT 1 -m owner --uid-owner $U -j $C
+done

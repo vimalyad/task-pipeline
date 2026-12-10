@@ -1,0 +1,18 @@
+[Unit]
+Description=Pipeline Python worker (agents, Daytona runs, validation)
+After=network.target pipeline-temporal.service pipeline-kafka.service
+Wants=pipeline-temporal.service pipeline-kafka.service
+[Service]
+User=coder
+Environment=HOME=/home/coder
+Environment=PATH=/home/coder/.local/bin:/opt/pipeline-tools/node/bin:/home/coder/.npm-global/bin:/usr/local/bin:/usr/bin:/bin
+WorkingDirectory=/home/coder/pipeline/worker
+ExecStart=/home/coder/.local/bin/uv run --python 3.12 python -m pipeline_worker.main
+Restart=always
+RestartSec=10
+# G03: the default control-group kill mode stops Harbor and agent children with the worker (no orphans, no duplicate jobs);
+# on start the worker reaps anything still registered and deletes those Harbor jobs' Daytona sandboxes.
+KillMode=control-group
+TimeoutStopSec=45
+[Install]
+WantedBy=multi-user.target

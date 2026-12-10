@@ -1,0 +1,11 @@
+[Unit]
+Description=Pipeline lessons tick (lessons build): new QC HOLD/FAIL reports, Micro1 points/outcomes and family ends -> PROPOSED lessons (Codex extractor, BetterRate, sandboxed); zero-pass Hard candidates and their analysis
+After=network.target pipeline-api.service postgresql.service
+[Service]
+Type=oneshot
+User=coder
+Environment=HOME=/home/coder
+Environment=PATH=/home/coder/.local/bin:/opt/pipeline-tools/node/bin:/home/coder/.npm-global/bin:/usr/local/bin:/usr/bin:/bin
+WorkingDirectory=/home/coder/pipeline/worker
+ExecStart=/home/coder/pipeline/worker/.venv/bin/python -m pipeline_worker.lessons tick
+TimeoutStartSec=1800

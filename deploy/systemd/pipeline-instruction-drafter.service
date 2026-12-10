@@ -1,0 +1,17 @@
+[Unit]
+Description=Pipeline instruction drafter (AI pre-screen drafts of instruction.md when [pipeline] instruction_mode = "ai_draft")
+After=network.target pipeline-api.service pipeline-kafka.service postgresql.service
+Wants=pipeline-api.service
+[Service]
+User=coder
+Environment=HOME=/home/coder
+Environment=PATH=/home/coder/.local/bin:/opt/pipeline-tools/node/bin:/home/coder/.npm-global/bin:/usr/local/bin:/usr/bin:/bin
+WorkingDirectory=/home/coder/pipeline/worker
+# runs outside the Temporal workflow; its own process registry (data/run/procs-drafter/), so worker restarts never kill a draft
+ExecStart=/home/coder/pipeline/worker/.venv/bin/python -m pipeline_worker.drafter
+Restart=always
+RestartSec=15
+KillMode=control-group
+TimeoutStopSec=45
+[Install]
+WantedBy=multi-user.target

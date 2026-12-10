@@ -1,0 +1,17 @@
+[project]
+name = "pipeline-mcp"
+version = "0.1.0"
+description = "MCP server for the task-building pipeline (FastMCP, streamable HTTP + stdio)"
+requires-python = ">=3.12"
+dependencies = [
+    "httpx==0.29.0",
+    "mcp==1.30.0",
+    "uvicorn==0.55.0",
+]
+
+[project.scripts]
+pipeline-mcp = "pipeline_mcp.__main__:main"
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"

@@ -1,0 +1,44 @@
+# Runtime state: task versions, Harbor jobs, Kafka log, Temporal history, stores, logs
+/data/
+
+# Secrets and local environment files
+*.env
+.env
+.env.*
+*.pem
+*.key
+mcp/.caddy/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Java build output
+api/target/
+api/build/
+
+# Web build output and dependencies
+node_modules/
+web/dist/
+*.tsbuildinfo
+
+# Logs
+*.log
+*.out
+
+# Editor and OS files
+._*
+.DS_Store
+*.swp
+*~
+
+# Old copies kept beside the files they replaced
+*.bak
+*.bak-*
+*.pre-*

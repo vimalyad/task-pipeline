@@ -1,0 +1,6 @@
+[Unit]
+Description=Pipeline service watchdog (writes data/watchdog/status.json for notifications)
+[Service]
+Type=oneshot
+User=coder
+ExecStart=/home/coder/pipeline/bin/watchdog.sh

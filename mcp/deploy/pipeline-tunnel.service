@@ -1,0 +1,11 @@
+[Unit]
+Description=Cloudflare quick tunnel to the dashboard and MCP (via pipeline-proxy)
+After=network-online.target pipeline-api.service pipeline-proxy.service
+Wants=pipeline-proxy.service
+[Service]
+User=coder
+ExecStart=/home/coder/pipeline/bin/tunnel.sh
+Restart=always
+RestartSec=10
+[Install]
+WantedBy=multi-user.target

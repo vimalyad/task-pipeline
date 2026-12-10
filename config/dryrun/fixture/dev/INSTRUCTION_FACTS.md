@@ -1,0 +1,5 @@
+- The input is /app/data/example_input.json-style JSON: an object with one key "values", a list of integers.
+- The deliverable is /app/output/solve.py, run as: python /app/solve.py INPUT.json OUTPUT.json.
+- OUTPUT.json is an object with one key "sum": the exact integer sum of "values" (an integer, not a float).
+- A public example input and its expected output are in /app/data/example_input.json and /app/data/example_output.json.
+- Each hidden case has a 120 s limit and must be answered exactly.

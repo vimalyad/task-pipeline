@@ -1,0 +1,8 @@
+[Unit]
+Description=Run the pipeline lessons tick every 10 minutes ([lessons] enabled, caps in config/pipeline.toml)
+[Timer]
+OnBootSec=8min
+OnUnitActiveSec=10min
+AccuracySec=30s
+[Install]
+WantedBy=timers.target

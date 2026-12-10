@@ -1,0 +1,14 @@
+[Unit]
+Description=Pipeline reverse proxy (Caddy on 127.0.0.1:8081: /mcp* -> 8090, rest -> 8080)
+After=network.target
+
+[Service]
+User=coder
+Environment=XDG_DATA_HOME=/home/coder/pipeline/mcp/.caddy XDG_CONFIG_HOME=/home/coder/pipeline/mcp/.caddy
+ExecStart=/opt/pipeline-tools/caddy run --config /home/coder/pipeline/mcp/Caddyfile --adapter caddyfile
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=Egress rules for the pipeline agent sandbox user taskbot (G40)
+After=network-pre.target
+Before=pipeline-worker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/pipeline-sbx-net
+
+[Install]
+WantedBy=multi-user.target

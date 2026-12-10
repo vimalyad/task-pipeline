@@ -1,0 +1,175 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+/*
+ * Design tokens (see DESIGN.md). Neutral greys + one accent (indigo-blue). Status colours are
+ * used sparingly: only for things that need a decision or describe an outcome.
+ * Dark values apply with prefers-color-scheme: dark, or data-theme="dark" on <html>.
+ */
+:root {
+  color-scheme: light;
+  --background: #fafafa;
+  --foreground: #18181b;
+  --card: #ffffff;
+  --popover: #ffffff;
+  --muted: #f4f4f5;
+  --muted-foreground: #63636b;
+  --subtle: #8a8a93;
+  --border: #e7e7ea;
+  --border-strong: #d4d4d8;
+  --input: #d9d9de;
+  --accent: #f1f1f3;
+  --primary: #3b5bdb;
+  --primary-foreground: #ffffff;
+  --primary-soft: #eef2ff;
+  --ring: #3b5bdb;
+  --success: #15803d;
+  --success-soft: #effaf3;
+  --warning: #a35200;
+  --warning-soft: #fff7eb;
+  --danger: #c62828;
+  --danger-soft: #fdf1f1;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --background: #0e0e10;
+    --foreground: #ededf0;
+    --card: #161619;
+    --popover: #1b1b1f;
+    --muted: #1f1f23;
+    --muted-foreground: #a1a1aa;
+    --subtle: #7a7a84;
+    --border: #26262b;
+    --border-strong: #34343a;
+    --input: #34343a;
+    --accent: #222227;
+    --primary: #8ea2f5;
+    --primary-foreground: #0d1330;
+    --primary-soft: #1a2040;
+    --ring: #8ea2f5;
+    --success: #5cc98a;
+    --success-soft: #11261a;
+    --warning: #f0b45a;
+    --warning-soft: #2b2010;
+    --danger: #f28b82;
+    --danger-soft: #2e1515;
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --background: #0e0e10;
+  --foreground: #ededf0;
+  --card: #161619;
+  --popover: #1b1b1f;
+  --muted: #1f1f23;
+  --muted-foreground: #a1a1aa;
+  --subtle: #7a7a84;
+  --border: #26262b;
+  --border-strong: #34343a;
+  --input: #34343a;
+  --accent: #222227;
+  --primary: #8ea2f5;
+  --primary-foreground: #0d1330;
+  --primary-soft: #1a2040;
+  --ring: #8ea2f5;
+  --success: #5cc98a;
+  --success-soft: #11261a;
+  --warning: #f0b45a;
+  --warning-soft: #2b2010;
+  --danger: #f28b82;
+  --danger-soft: #2e1515;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-popover: var(--popover);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-subtle: var(--subtle);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-input: var(--input);
+  --color-accent: var(--accent);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-soft: var(--primary-soft);
+  --color-ring: var(--ring);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+
+  --radius-sm: 0.25rem;
+  --radius-md: 0.4rem;
+  --radius-lg: 0.6rem;
+  --radius-xl: 0.8rem;
+
+  --container-page: 76rem;
+}
+
+@layer base {
+  *,
+  ::before,
+  ::after {
+    border-color: var(--border);
+  }
+  html {
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    font-feature-settings: "cv11", "ss01";
+    -webkit-font-smoothing: antialiased;
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    min-height: 100dvh;
+    /* Long words and URLs break instead of pushing past their card (see DESIGN.md, "Text wrapping"). */
+    overflow-wrap: break-word;
+    background: var(--background);
+    font-size: 0.875rem;
+    line-height: 1.45rem;
+  }
+  /* A grid without grid-cols-* gets one shrinkable column, so a wide child (a tab strip, a long
+     title, a truncated URL) can't widen the whole page. grid-cols-* utilities override this. */
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  a {
+    color: inherit;
+  }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+  p {
+    text-wrap: pretty;
+  }
+  button,
+  summary,
+  [role="button"] {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}

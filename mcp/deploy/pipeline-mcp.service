@@ -1,0 +1,15 @@
+[Unit]
+Description=Pipeline MCP server (streamable HTTP on 127.0.0.1:8090/mcp)
+After=network.target pipeline-api.service
+
+[Service]
+User=coder
+EnvironmentFile=/home/coder/.config/evals/pipeline.env
+WorkingDirectory=/home/coder/pipeline/mcp
+ExecStart=/home/coder/pipeline/mcp/.venv/bin/python -m pipeline_mcp
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

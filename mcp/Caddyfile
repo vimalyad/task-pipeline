@@ -1,0 +1,44 @@
+# Reverse proxy in front of the pipeline (pipeline-proxy.service). cloudflared -> 127.0.0.1:8081 -> here.
+#   /mcp*        -> MCP server   127.0.0.1:8090 (bearer token checked there)
+#   everything   -> pipeline API 127.0.0.1:8080 (dashboard, /api/*, SSE /api/stream; cookie auth checked there)
+{
+	admin off
+	auto_https off
+	persist_config off
+	servers {
+		# No read/write timeouts: SSE (/api/stream) and MCP streams stay open for as long as the client wants.
+		timeouts {
+			read_header 30s
+			idle 10m
+		}
+	}
+}
+
+http://:8081 {
+	bind 127.0.0.1
+
+	handle /mcp* {
+		reverse_proxy 127.0.0.1:8090 {
+			flush_interval -1
+		}
+	}
+
+	# Publisher pages (status, packages to approve, author desk). The page server checks the dashboard session cookie itself.
+	# /publish is a page of the dashboard app; the API only knows its own page list, so hand it the app shell.
+	@publish path /publish
+	rewrite @publish /
+	redir /publisher /publisher/
+	handle_path /publisher/* {
+		reverse_proxy 127.0.0.1:8765
+	}
+
+	handle {
+		reverse_proxy 127.0.0.1:8080 {
+			# Stream responses immediately (no buffering) so Server-Sent Events arrive in real time.
+			flush_interval -1
+			transport http {
+				dial_timeout 5s
+			}
+		}
+	}
+}

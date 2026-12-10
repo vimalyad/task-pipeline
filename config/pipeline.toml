@@ -1,0 +1,203 @@
+# Pipeline settings. Re-read on every use, so edits apply without a restart.
+
+[budget]
+cap_usd = 1000000.0      # BetterRate cap: effectively off (user 2026-12-01); spend is still tracked per family/stage/model
+warn_fraction = 0.80     # dashboard warning
+pause_fraction = 0.95    # all BetterRate work pauses here
+family_cap_usd = 1000000.0  # per task family: effectively off, user 2026-12-01
+daily_alert_usd = 500.0  # alert only (never pauses): dashboard notification when billed spend in the last 24 h reaches this
+# Estimates reserved before billed work starts (budget.reserved) and settled after it (G61). USD.
+estimates = { agent_codex = 12.0, qc = 1.5, eval_luna_trial = 0.45, eval_sol_trial = 1.0, analyzer_run = 0.05, parse_run = 0.02 }
+
+[pipeline]
+target_tier = "HARD"
+max_revisions = 3        # legacy name of hardening_rounds (used when hardening_rounds is absent)
+hardening_rounds = 3     # rounds after the first ladder: revise -> validate -> oracle -> QC -> instruction gate -> ladder -> decide (1-5)
+hardening_mode = "until_target"   # "until_target" stops once the target tier is reached; "always" runs every round and keeps the best
+max_build_repairs = 2    # attempts to fix a version that fails native validation, the oracle or QC
+oracle_runs = 3          # the oracle runs this many times per version and on the clean package; every run must pass
+replacement_rounds = 2   # extra Harbor jobs per stage to replace errored (infrastructure) trials before the family is held
+clean_oracle_timeout_min = 20   # bound on the Daytona oracle of the stripped clean package (it may hang without the shims)
+# Instruction gate: "ai_draft" = the instruction drafter (unit pipeline-instruction-drafter) writes and submits a labelled
+# AI draft so the ladder can pre-screen without waiting; Micro1 still needs a human-written instruction.md before rv submit.
+# "human" = the family waits at the gate until a human submits the text. GET/PUT /api/settings/stages saves newer values.
+instruction_mode = "ai_draft"
+instruction_drafter_every_s = 60   # how often the drafter looks for families waiting at the gate
+
+[agents]
+# Default engine order for design, build and scout ([stages.*] below overrides per stage)
+engine_order = ["claude", "codex"]   # Claude Code subscription first, Codex on BetterRate as fallback
+claude_model = "opus"
+codex_model = "gpt-6.1-sol"
+
+[analyzer]
+model = "gpt-5.4-mini"
+
+# USD per million tokens, used to price BetterRate calls the proxy does not price for us.
+# These are estimates: replace them with the proxy's real rates.
+[prices.default]
+in_per_m = 1.25
+out_per_m = 10.0
+
+[prices."gpt-6.1-sol"]
+in_per_m = 1.25
+out_per_m = 10.0
+
+[prices."gpt-5.4-mini"]
+in_per_m = 0.25
+out_per_m = 2.0
+
+[qc]
+enabled = true           # automated Micro1 QC review before the ladder and on the final version
+model = "gpt-6.1-sol"    # Codex model on BetterRate
+timeout_min = 45         # per review
+block_on = ["FAIL", "HOLD"]   # these send the version back for a repair build (HOLD only with required fixes)
+human_only_nonblocking = true   # rights-holder grants, hosted/submission-runner runs, blind solves -> human_required, never blocking
+
+[research]
+enabled = true           # research intake: a scout agent proposes approaches from submitted papers, datasets and notes
+run_while_paused = true  # scouting only reads and proposes, so it runs even while the pipeline is globally paused
+timeout_min = 40         # per scout run (the agent gets what is left after downloads)
+max_sources = 10         # URLs plus files per request
+max_source_mb = 50       # per downloaded or uploaded source
+
+# Per-stage engine and model (snapshotted into each family when it starts; GET/PUT /api/settings/stages saves newer versions).
+# engine: claude | codex | api | none. fallback: ["codex", "codex:<model>", "claude"] (used on a usage limit).
+# revise, repair and qc run ONLY on BetterRate (codex); a blocked budget is a budget hold, never a Claude fallback.
+[stages.design]
+engine = "claude"
+model = "opus"
+fallback = ["codex:gpt-6.1-sol"]
+timeout_min = 240
+
+[stages.build]
+engine = "claude"
+model = "opus"
+fallback = ["codex:gpt-6.1-sol"]
+timeout_min = 240
+
+[stages.revise]
+engine = "codex"
+model = "gpt-6.1-sol"
+fallback = []
+timeout_min = 240
+
+[stages.repair]
+engine = "codex"
+model = "gpt-6.1-sol"
+fallback = []
+timeout_min = 240
+
+[stages.qc]
+engine = "codex"
+model = "gpt-6.1-sol"
+fallback = []
+timeout_min = 45
+
+[stages.scout]
+engine = "claude"
+model = "opus"
+fallback = ["codex:gpt-6.1-sol"]
+timeout_min = 40
+
+# AI pre-screen draft of instruction.md (only when [pipeline] instruction_mode = "ai_draft"; run by pipeline-instruction-drafter,
+# outside the workflow). The draft is labelled origin ai_draft everywhere; Micro1 requires the human to rewrite it.
+[stages.instruction]
+engine = "codex"
+model = "gpt-6.1-sol"
+fallback = ["claude:opus"]
+timeout_min = 30
+
+[stages.analyze]
+engine = "api"
+model = "gpt-5.4-mini"
+fallback = []
+timeout_min = 10
+
+# Micro1 parse helper (POST /api/families/{id}/micro1/parse): one BetterRate API call that turns pasted Realm text into a
+# suggestion (nothing saved). engine: api | none (none = deterministic rules only). Reserves [budget] estimates.parse_run.
+[stages.parse]
+engine = "api"
+model = "gpt-5.4-mini"
+fallback = []
+timeout_min = 2
+
+[harbor]
+poll_s = 30              # job folder polling interval
+ladder_effort = { luna = "max", haiku = "max", sol = "max", opus = "max" }
+sweep_every_min = 60     # sandbox/snapshot sweeper (only resources our job folders name)
+timeout_counts_as_fail = true  # a ladder model's AgentTimeoutError = scored FAIL (reward 0, not replaced); oracle timeouts stay errors. Re-read per trial
+snapshot_mode = "never"  # Daytona snapshots: "auto" = snapshot, re-run as <job>-nosnap with auto_snapshot=false when the quota is full; "never" = no snapshots; "always" = old behaviour (wait on quota)
+
+# Reasoning effort of each ladder model (Harbor --ak reasoning_effort=<value>; claude-code: low|medium|high|xhigh|max,
+# codex: none|minimal|low|medium|high|xhigh|max; "" = the harness default). Applies to ladder stages that START after a change;
+# tiers decided before 2026-11-30 ran at the default. Support check 2026-11-30 (bin/check_effort.py, tiny calls): all four
+# accept "max": claude-haiku-5-5 and claude-opus-5-5 (claude -p --effort max), gpt-6-luna and gpt-6.1-sol (codex exec -c
+# model_reasoning_effort=max, after the BetterRate key was replaced). Editable on Settings -> Model test effort (saved
+# settings override this line).
+
+[notify]
+webhook_url = ""         # optional: POST every notification as JSON to this URL (empty = off)
+
+# Claude-limit mode (limitfb). One Claude subscription serves the design/build/instruction/scout agents AND the Haiku/Opus
+# ladder trials. A usage/weekly-limit error sets a persisted flag (settings claude_limit) with the parsed reset time (else a
+# 1 h backoff). While set: the queue starts nothing new, Claude stages run on their Codex fallback at once (gpt-6.2-sol for
+# build/revise/repair, gpt-6.1-sol otherwise, when none is set), Haiku/Opus ladder stages wait in a usage_limit hold.
+# A cheap `claude -p` Haiku probe clears it at/after the reset, at most every probe_every_min while limited.
+[claude_limit]
+enabled = true
+probe_every_min = 15
+failover = true
+
+# Health agent (limitfb): pipeline-health.timer fires every 5 minutes; a check runs every every_min. Codex (model, BetterRate,
+# --sandbox workspace-write) diagnoses only when a deterministic check fails; capped per run and per UTC day.
+[health]
+enabled = true
+every_min = 30
+run_cap_usd = 0.5
+day_cap_usd = 8.0
+model = "gpt-6.1-sol"
+
+[dryrun]
+enabled = false            # internal dry-run API (token in data/dryrun/token) and dry-run-only scheduling while paused
+
+[sandbox]
+# G40: every agent step (design, build, repair, revise, rework, QC, scout) and dev/validate.py run in a bubblewrap sandbox as
+# the user taskbot (deploy/sandbox/, helper /usr/local/sbin/pipeline-sbx). Fails closed: enabled but not installed is an error.
+enabled = true
+validate = true          # also run the agent-written dev/validate.py there (offline, throwaway copy)
+keep_runs = false        # keep /srv/pipeline-sbx/runs/<run>/ after a step (debugging only)
+
+
+[prices."gpt-6.2-sol"]   # estimate (same as 6.1-sol) until BetterRate's real rate is entered
+in_per_m = 1.25
+out_per_m = 10.0
+
+# Lessons build (2026-12-01). The pipeline-lessons.timer tick (every 10 min) turns new QC HOLD/FAIL reports, Micro1 points /
+# results / outcomes and family ends into PROPOSED lessons (a Codex extractor on BetterRate, sandboxed, prompt on stdin);
+# only a human approves them (dashboard Lessons page). Approved lessons go into the agents' prompts and the QC checklist.
+# The same tick marks zero-pass versions as Hard candidates and writes the zero-pass analysis (cheap Codex run).
+[lessons]
+enabled = true
+model = "gpt-6.2-sol"          # extractor (BetterRate)
+effort = "medium"
+zeropass_model = "gpt-6.2-sol" # why every model failed a zero-pass version
+zeropass_effort = "low"
+run_cap_usd = 1.0              # reserved per run
+day_cap_usd = 10.0             # extractor spend per UTC day (the tick skips once reached)
+max_runs_per_tick = 3
+max_in_prompt = 40             # approved lessons rendered into a prompt / the QC checklist
+timeout_min = 20
+
+
+[rv_build]
+# New families are built inside an rv task folder from the first file: v1 is scaffolded by `rv init` plus the pipeline template,
+# and build, repair, revise and rework run as opencode sessions (in the same sandbox), so .rv/sessions records who wrote each
+# file. Decided per family when its v1 is created (marker <family>/.pipeline/rv-build.json); families started earlier, resumed
+# partial builds and dry runs keep the Claude / Codex engines of [stages.*].
+enabled = true
+model = "amazon-bedrock/global.anthropic.claude-opus-5-5"   # credentials: ~/.config/publisher/bedrock.env
+realm = "terminalcraft"
+# Design step of rv families on Bedrock too (set 2026-12-08: the Claude subscription is at its usage limit until 2026-12-14 and
+# the BetterRate key is rejected with 401, so neither configured design engine can run). Remove to go back to [stages.design].
+design_model = "amazon-bedrock/global.anthropic.claude-opus-5-5"

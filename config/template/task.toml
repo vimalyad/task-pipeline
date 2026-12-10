@@ -1,0 +1,72 @@
+schema_version = "1.1"
+artifacts = ["/app/output/solve.py"]
+
+[task]
+name = "terminal/software__receipts"
+description = "Count and classify visible release manifests consistent with durable CRC readbacks and competing lease histories."
+keywords = []
+[[task.authors]]
+name = ""
+email = ""
+
+[metadata]
+source = "m1-rl-envs"
+environment_id = "terminal"
+task_id = ""          # human input: the number in the Realm task URL; never invent one
+# Task domain: Software, Operations, Security, ML, Science,
+# Hardware, or Media. Pick by the field the work is IN, not by
+# what you do in the terminal — debugging is a tag, not a domain.
+# Case-sensitive, and it must match the <domain>__ segment of [task].name above
+# (lowercased, e.g. Hardware -> hardware).
+category = "Software"
+# Choose the subdomain in Realm. RV uses a release-time snapshot and warns
+# when a label is missing; Realm validates on upload. e.g. Software: Algorithms,
+# Systems, Backend & Distributed Systems, Databases, Data Engineering, ...
+subcategory = "Backend & Distributed Systems"
+# Why a capable model fails this task, and what the intended failure mode is.
+# The Runs tab measures difficulty; this is where you explain it.
+difficulty_explanation = """
+"""
+# How the reference solution actually performs the task.
+solution_explanation = """
+"""
+# How the verifier decides success independently of the supplied fixture.
+verification_explanation = """
+"""
+author_name = ""      # human input (filled from the family author fields when packaging)
+author_email = ""     # human input
+tags = []
+expert_time_estimate_hours = 0.0   # set a real estimate (the agent timeout must be consistent)
+
+[verifier]
+timeout_sec = 3600.0
+environment_mode = "separate"
+network_mode = "allowlist"
+allowed_hosts = []
+
+# Multi-hour budgets are expected for contract-and-rulebook tasks that drive a
+# live service; raise this to what the task actually needs. Agent plus verifier
+# timeout_sec must not exceed 14400 in total.
+[agent]
+user = "taskagent"
+timeout_sec = 7200.0
+network_mode = "allowlist"
+allowed_hosts = []
+
+[environment]
+build_timeout_sec = 600.0
+cpus = 1
+memory_mb = 1024
+storage_mb = 10240
+gpus = 0
+network_mode = "allowlist"
+# Build hosts for the Daytona pre-screen only. The pipeline replaces this line with
+# allowed_hosts = [] when it packages the final version (reviewers require an empty list in all three phases).
+allowed_hosts = ["archive.ubuntu.com", "security.ubuntu.com", "pypi.org", "files.pythonhosted.org"]  # local-run shim
+mcp_servers = []
+
+[verifier.env]
+
+[environment.env]
+
+[solution.env]
