@@ -247,6 +247,7 @@ MCP clients can read and drive the pipeline through `pipeline-mcp`, a Python ser
 - Tools for endpoints that are not deployed yet (notifications, holds/release, instruction, licence, stage settings, author)
   return a 404 error until the API has them.
 - *Controls phase:* see the MCP paragraph of "Controls phase" below (Micro1, agent runs, files, stage actions, downloads).
+- *Desk:* `list_desk` (read) and `resolve_desk_item` (guarded); see "Desk" below.
 - **Not exposed, on purpose.** No tool writes or submits `instruction.md`, run verdicts or the final verdict. Micro1 requires a
   human to write those.
 
@@ -748,6 +749,40 @@ advisory: `packages[]` carry `oracle_advisory: true` and `oracle_note: "verify w
 
 **Dry run.** `pipeline dryrun controls` runs `controls_edit`, `controls_retry`, `controls_skip`, `controls_rerun`,
 `micro1_loop` and `controls_views` (mock engines; pass criteria in `bin/dryrun.py`, results in `data/dryrun/results-*.json`).
+
+## Desk
+One list of everything a person must do: the dashboard's **Desk** page, `GET /api/desk`, and the MCP tools `list_desk` and
+`resolve_desk_item`.
+
+- **Stored items.** The worker's `desk.publish(DeskItem, source=...)` (`worker/pipeline_worker/desk.py`) emits
+  `desk.item.created`, projected by `EventStore` into `desk_items` (Flyway `V12__desk.sql`). Sources are `family:<id>`,
+  `swe:<run>` or `platform:<name>`. Kinds come from `platforms/contracts.call()`: `approve:<capability>` (the profile's
+  action mode is `approve` and nobody has approved this call yet), `action:<capability>` (mode `human`),
+  `capability:<capability>` (the connector cannot do it yet), plus `human_only:<field>` for the profile's `[human] only`
+  fields. Creating is idempotent per (source, kind, target): a repeat changes nothing, except that a new request for an
+  approval whose action already ran opens it again. A held swe build puts its profile's human-only fields on the desk.
+- **Running a platform action.** Worker code calls `desk.call(connector, capability, ..., source=, actions=)` instead of
+  `contracts.call()`. In mode `approve` it runs the action only when `desk_items` holds an `approved` record for that
+  exact (source, `approve:<capability>`, target), then marks the record `done`; a database error counts as not
+  approved. No running workflow calls a connector yet, so nothing acts on approvals today.
+- **Derived items**, read live on every request and never copied: instruction gates (`instruction` hold plus the
+  waiting `instructions` row), family holds of unfinished families except `user` (a pause you set yourself), open
+  `micro1_review_points`, and swe builds whose latest build event is `swe.build.held`. Their ids are `instruction:<fid>:v<N>`,
+  `hold:<fid>:<kind>`, `point:<pid>` and `swe:<run>`. They clear themselves once the work is done in its own place; the
+  desk cannot resolve them (409 with where to do it).
+- `GET /api/desk?status=open|approved|done|dismissed|active|resolved|all` (default `open`, comma lists allowed),
+  `kind=` (a group such as `approve` or `hold`, or an exact kind), `source=` (exact, or a prefix ending in `:`), `family=`,
+  `derived=include|exclude|only`, `dryrun=exclude|include|only` (default `exclude`), `limit=` ->
+  `{total, counts: {by_status, by_group, derived}, items, truncated}`. Each item has `id, derived, source, kind, group,
+  title, target, family_id, family_name, evidence, details, status, created_at, resolved_at, actor, note, history, link,
+  resolve_with`. `GET /api/desk/{id}` returns one item.
+- `POST /api/desk/{id}/resolve {status, note?}` records a decision (`desk.item.resolved`, with the actor): `approved`
+  (approval requests only), `done`, `dismissed`, or `open` to reopen a done or dismissed item. **It is only a record**: it
+  never runs a platform action, never releases a hold and never touches the instruction gate.
+- MCP: `list_desk` (read) and `resolve_desk_item` (guarded: a dry run without `confirm=true`; it refuses derived ids).
+- Tests: `worker/tests/test_desk.py`; `api/src/test/java/pipeline/events/DeskProjectionTest.java` and
+  `pipeline/api/DeskControllerTest.java` run on a throwaway PostgreSQL (`pipeline.testdb.TempPostgres`: `initdb` in a temp
+  folder on a free 127.0.0.1 port, never the live server) and skip where no PostgreSQL server binaries are installed.
 
 ## Reference library
 `~/evals/reference/` is a curated, read-only library of past tasks for the design, build, revise, repair, rework, QC and scout agents
