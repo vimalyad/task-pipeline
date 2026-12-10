@@ -326,6 +326,7 @@ export interface EventTypeInfo {
 }
 export const EVENT_TYPES: Record<string, EventTypeInfo> = {
   "family.created": { label: "The task was created", kind: "start" },
+  "family.profile": { label: "The task was linked to the profile (platform and task kind) it started with", kind: "background", noisy: true },
   "family.stage": { label: "The task moved to a new step", kind: "stage" },
   "family.hold": { label: "The task is waiting (for you or for a limit)", kind: "wait" },
   "family.paused": { label: "The task paused", kind: "wait" },
@@ -383,6 +384,7 @@ export const EVENT_TYPES: Record<string, EventTypeInfo> = {
   "stage.early_stop": { label: "A model was stopped early because the result was already clear", kind: "tests" },
   "stage.inconclusive": { label: "A model's attempts didn't give a clear result", kind: "tests" },
   "tier.decided": { label: "The model tests decided the difficulty", kind: "tests" },
+  "tier.shadow": { label: "The difficulty was checked again against the task's profile rules", kind: "background", noisy: true },
   "qc.completed": { label: "A quality review finished", kind: "review" },
   "instruction.requested": { label: "The instruction was requested from you", kind: "you" },
   "instruction.submitted": { label: "The instruction was submitted (by you, or as an AI draft for pre-screening)", kind: "you" },
