@@ -46,7 +46,7 @@ public class DeskController {
             "qc", "The quality review asked for changes",
             "design_rethink", "The design needs your decision",
             "budget", "Stopped at the spending limit",
-            "usage_limit", "Waiting for the Claude usage limit");
+            "usage_limit", "Waiting for the model usage limit to reset");
 
     private final JdbcTemplate jdbc;
     private final EventBus bus;
