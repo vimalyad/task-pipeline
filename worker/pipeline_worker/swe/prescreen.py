@@ -378,7 +378,7 @@ def prescreen(task_dir: Path, profile, *, task: str | None = None, smoke: bool =
         th.join()
     if not dry_run:
         res.sandboxes_deleted += daytona_cleanup(jobs / "__none__", env.get("DAYTONA_API_KEY", ""), run_id, "")
-        shutil.rmtree(copies_dir, ignore_errors=True)
+    shutil.rmtree(copies_dir, ignore_errors=True)
     evals = []
     for (stage, model), rec in sorted(outs.items()):
         res.stages.append(rec)
