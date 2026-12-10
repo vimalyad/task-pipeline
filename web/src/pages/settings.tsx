@@ -15,6 +15,13 @@ export const ENGINES = [
   { value: "none", label: "Not used" },
 ];
 const ENGINE_LABEL = Object.fromEntries(ENGINES.map((e) => [e.value, e.label]));
+// "" = the engine's usual account (subscription, BetterRate); "gateway" = the model gateway (claude and api only).
+// The select needs a non-empty value, so "usual" stands for "" here.
+export const PROVIDERS = [
+  { value: "usual", label: "Usual account" },
+  { value: "gateway", label: "Model gateway" },
+];
+const GATEWAY_ENGINES = ["claude", "api"];
 export const MODES = [
   { value: "until_target", label: "Stop when the target difficulty is reached" },
   { value: "always", label: "Always run every round, keep the best" },
@@ -25,7 +32,7 @@ export const INSTRUCTION_MODES = [
   { value: "human", label: "I write it myself", help: "Each task waits at the instruction step until you submit your own text." },
 ];
 
-export type Stage = { engine: string; model: string; fallback: string[]; timeout_min: number | string; effort?: string };
+export type Stage = { engine: string; model: string; fallback: string[]; timeout_min: number | string; effort?: string; provider?: string };
 export type Form = {
   stages: Record<string, Stage>;
   pipeline: { hardening_rounds: number; hardening_mode: string; target_tier: string };
@@ -41,7 +48,7 @@ export const toForm = (d: Row): Form => ({
   stages: Object.fromEntries(
     Object.entries((d.stages || {}) as Record<string, Row>).map(([k, s]) => [
       k,
-      { engine: String(s.engine || "none"), model: String(s.model || ""), fallback: Array.isArray(s.fallback) ? s.fallback.map(String) : [], timeout_min: s.timeout_min ?? "", effort: s.effort ?? "" },
+      { engine: String(s.engine || "none"), model: String(s.model || ""), fallback: Array.isArray(s.fallback) ? s.fallback.map(String) : [], timeout_min: s.timeout_min ?? "", effort: s.effort ?? "", provider: s.provider === "gateway" ? "gateway" : "" },
     ]),
   ),
   // The server keeps hardening_rounds and hardening_mode at the top level (older builds nested them under `pipeline`).
@@ -58,7 +65,7 @@ function payload(f: Form, version: unknown) {
   const stages: Record<string, Row> = {};
   for (const [k, s] of Object.entries(f.stages)) {
     // An empty effort is sent as null so a cleared value really clears (the server merges fields).
-    const out: Row = { engine: s.engine, model: s.model.trim(), fallback: s.fallback.map((x) => x.trim()).filter(Boolean), timeout_min: Number(s.timeout_min), effort: String(s.effort || "").trim() || null };
+    const out: Row = { engine: s.engine, model: s.model.trim(), fallback: s.fallback.map((x) => x.trim()).filter(Boolean), timeout_min: Number(s.timeout_min), effort: String(s.effort || "").trim() || null, provider: GATEWAY_ENGINES.includes(s.engine) ? s.provider || "" : "" };
     stages[k] = out;
   }
   // PUT /api/settings/stages reads hardening_rounds and hardening_mode at the top level; there is no global target difficulty.
@@ -79,6 +86,7 @@ export function changes(a: Form, b: Form): string[] {
     const y = b.stages[k];
     if (!x) continue;
     if (x.engine !== y.engine) out.push(`${stageName(k)}: ${ENGINE_LABEL[x.engine] || x.engine} → ${ENGINE_LABEL[y.engine] || y.engine}`);
+    if ((x.provider || "") !== (y.provider || "")) out.push(`${stageName(k)}: account ${x.provider === "gateway" ? "model gateway" : "usual"} → ${y.provider === "gateway" ? "model gateway" : "usual"}`);
     if (x.model !== y.model) out.push(`${stageName(k)}: model ${x.model || "(none)"} → ${y.model || "(none)"}`);
     if (x.fallback.join(",") !== y.fallback.join(",")) out.push(`${stageName(k)}: fallback ${x.fallback.join(", ") || "(none)"} → ${y.fallback.join(", ") || "(none)"}`);
     if (String(x.timeout_min) !== String(y.timeout_min)) out.push(`${stageName(k)}: time limit ${x.timeout_min} → ${y.timeout_min} min`);
@@ -265,7 +273,7 @@ export function StageTable({ form, base, setStage, cap, overridden }: { form: Fo
               {keysInOrder.map((k) => {
                 const s = form.stages[k];
                 const info = STAGE_SETTINGS.find((x) => x.key === k);
-                const acct = accountOf(s.engine, cap);
+                const acct = accountOf(s.engine, cap, s.provider);
                 const changed = JSON.stringify(s) !== JSON.stringify(base.stages[k]);
                 return (
                   <TableRow key={k} className={cn("align-top hover:bg-transparent", changed && "bg-primary-soft/50")}>
@@ -278,7 +286,10 @@ export function StageTable({ form, base, setStage, cap, overridden }: { form: Fo
                       </Badge>
                     </TableCell>
                     <TableCell className="align-top">
-                      <Select value={s.engine} onValueChange={(v) => setStage(k, { engine: v })} options={ENGINES} label={`${info?.label || k}: runs on`} className="w-full" />
+                      <Select value={s.engine} onValueChange={(v) => setStage(k, { engine: v, provider: GATEWAY_ENGINES.includes(v) ? s.provider : "" })} options={ENGINES} label={`${info?.label || k}: runs on`} className="w-full" />
+                      {GATEWAY_ENGINES.includes(s.engine) && (
+                        <Select value={s.provider === "gateway" ? "gateway" : "usual"} onValueChange={(v) => setStage(k, { provider: v === "gateway" ? "gateway" : "" })} options={PROVIDERS} label={`${info?.label || k}: account`} className="mt-1.5 w-full" />
+                      )}
                     </TableCell>
                     <TableCell className="align-top">
                       <Input value={s.model} onChange={(e) => setStage(k, { model: e.target.value })} aria-label={`${info?.label || k}: model`} spellCheck={false} className="font-mono text-xs" disabled={s.engine === "none"} />

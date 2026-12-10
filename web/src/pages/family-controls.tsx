@@ -137,7 +137,7 @@ export function StageActionDialog({ id, req, versions, stopped, onClose, finishe
   if (!req) return null;
   const a = req.action;
   const qcEngine = settings.data?.stages?.qc?.engine;
-  const qcAccount = qcEngine ? accountOf(qcEngine, Number(meta?.cap_usd || 500)).label : "the Quality review account (see Settings for this task)";
+  const qcAccount = qcEngine ? accountOf(qcEngine, Number(meta?.cap_usd || 500), settings.data?.stages?.qc?.provider).label : "the Quality review account (see Settings for this task)";
   const e = explain(a, version ? draftName(version) : "this draft", stage, qcAccount, stopped, finished);
   const needsReason = a === "skip_stage";
   // Known refusals, said before sending: the server would answer 409 with the same reason.
@@ -348,7 +348,7 @@ export function TierOverrideDialog({ id, open, onOpenChange, computed, current }
 // stage name ({qc: {model: "…"}}); a stage missing from the snapshot follows the global settings. PUT takes
 // {stages: {name: {field: value}}} (fields merge; `null` for a stage clears its override). Hardening is not per task.
 type StageOverrides = Record<string, Row>;
-const STAGE_FIELDS = ["engine", "model", "fallback", "timeout_min", "effort"] as const;
+const STAGE_FIELDS = ["engine", "model", "fallback", "timeout_min", "effort", "provider"] as const;
 
 export function overridesOf(d: Row | undefined): StageOverrides {
   const o: Row = parseJson(d?.overrides) || {};
@@ -363,7 +363,7 @@ export function inheritedOf(globalData: Row, d: Row | undefined): Row {
   return Object.fromEntries(Object.keys(g).map((k) => [k, snap[k] && typeof snap[k] === "object" ? { ...g[k], ...snap[k] } : g[k]]));
 }
 const norm = (f: (typeof STAGE_FIELDS)[number], s: Stage): unknown =>
-  f === "fallback" ? s.fallback.map((x) => x.trim()).filter(Boolean) : f === "timeout_min" ? Number(s.timeout_min) : f === "model" ? s.model.trim() : f === "effort" ? String(s.effort || "").trim() || null : s.engine;
+  f === "fallback" ? s.fallback.map((x) => x.trim()).filter(Boolean) : f === "timeout_min" ? Number(s.timeout_min) : f === "model" ? s.model.trim() : f === "effort" ? String(s.effort || "").trim() || null : f === "provider" ? (s.provider === "gateway" ? "gateway" : "") : s.engine;
 /** The override each stage should have after saving: every field that differs from what it inherits. */
 export function desiredOverrides(inherited: Form, form: Form): StageOverrides {
   const out: StageOverrides = {};
