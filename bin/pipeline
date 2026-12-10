@@ -1,5 +1,5 @@
 #!/bin/bash
-# Operator helper for the task pipeline. Usage: pipeline status|url|password|mcp-token|mcp-url|quiet|restart [--force]|rebuild [--force]|qc <task_dir> [out.json]|logs <service>|dryrun|health [--force]|replay|lessons <cmd>
+# Operator helper for the task pipeline. Usage: pipeline status|url|password|mcp-token|mcp-url|quiet|restart [--force]|rebuild [--force]|qc <task_dir> [out.json]|logs <service>|dryrun|health [--force]|replay|lessons <cmd>|helix <cmd>
 set -e
 # qc, dryrun and health start the worker venv's Python directly ("uv run" writes into the venv, and after the blue-green
 # switch-over $P is a read-only bind mount; bin/deploy syncs the venv when it builds a release).
@@ -81,5 +81,13 @@ case "${1:-status}" in
     shift
     cd $P/worker && exec .venv/bin/python -m pipeline_worker.lessons "$@"
     ;;
-  *) echo "usage: pipeline status|url|password|mcp-token|mcp-url|quiet|restart [--force]|rebuild [--force]|qc <task_dir> [out.json]|logs <service> [lines]|dryrun [scenario...]|health|replay|lessons <cmd>"; exit 1 ;;
+  helix)
+    # swe_multimodal (Helix) by hand: pipeline helix build|resume|check|capture|prescreen|study|desk|ideas|status|...
+    # The same driver as POST /api/swe/build. Runs the code next to this script with the worker's venv, so a
+    # worktree copy runs its own code.
+    shift
+    R=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+    PYTHONPATH="$R/worker" exec $P/worker/.venv/bin/python -m pipeline_worker.swe.cli "$@"
+    ;;
+  *) echo "usage: pipeline status|url|password|mcp-token|mcp-url|quiet|restart [--force]|rebuild [--force]|qc <task_dir> [out.json]|logs <service> [lines]|dryrun [scenario...]|health|replay|lessons <cmd>|helix <cmd>"; exit 1 ;;
 esac
