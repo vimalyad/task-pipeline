@@ -100,7 +100,8 @@ public class LessonsController {
     public Map<String, Object> calibration(@RequestParam(required = false) String dryrun) {
         String dry = flag(dryrun) ? "" : " where not coalesce(f.dryrun, false)";
         List<Map<String, Object>> subs = rows("""
-                select s.family_id, f.name, s.attempt, s.version, s.outcome, s.realm_task_id, s.platform, s.external_id, s.results,
+                select s.family_id, f.name, s.attempt, s.version, s.outcome, s.realm_task_id, s.platform,
+                       coalesce(s.external_id, s.realm_task_id) as external_id, s.results,
                        coalesce(v.tier, f.tier) as our_tier, f.tier_override::text as tier_override, v.counts
                 from micro1_submissions s join families f on f.id = s.family_id
                 left join versions v on v.family_id = s.family_id and v.version = s.version""" + dry
