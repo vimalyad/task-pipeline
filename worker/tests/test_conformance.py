@@ -1,11 +1,12 @@
-"""The connector conformance kit, applied to FakeConnector, HelixConnector and a small CLI-style connector, plus tests
-that the kit catches each kind of broken connector."""
+"""The connector conformance kit, applied to FakeConnector, HelixConnector, every connector the platforms package
+exports and a small CLI-style connector, plus tests that the kit catches each kind of broken connector."""
 import json
 import subprocess
 from pathlib import Path
 
 import pytest
 
+from pipeline_worker import platforms
 from pipeline_worker.platforms import (Capability, CheckResult, EvalResult, FakeConnector, HelixConnector, Outcome,
                                        ReviewPoint, list_profiles, load_profile)
 from pipeline_worker.platforms.conformance import (PLATFORM_WRITES, READ_ONLY, SIGNATURES, RecordingError, ReplayRunner,
@@ -113,6 +114,22 @@ def test_helix_profiles_include_the_live_one_and_the_drafts():
     helix = profiles_using("helix")
     assert "helix-swe-multimodal" in helix and len(helix) >= 7
     assert all(load_profile(p).mode == "off" for p in helix if p != "helix-swe-multimodal")
+
+
+EXPORTED = sorted(n for n in platforms.__all__ if n.endswith("Connector") and n != "Connector")
+
+
+def test_the_connectors_on_main_are_exported():
+    assert {"FakeConnector", "HelixConnector"} <= set(EXPORTED)
+
+
+@pytest.mark.parametrize("name", EXPORTED)
+def test_every_exported_connector_passes_the_gating_checks(name):
+    """Built with no arguments, which never reaches a platform; checked under each profile that names it (every
+    profile when none does). The gating checks only ever call a stand-in."""
+    connector = getattr(platforms, name)()
+    for pid in profiles_using(connector.platform) or list_profiles():
+        assert_conformance(connector, actions=load_profile(pid).actions)
 
 
 @pytest.mark.parametrize("caps", [[], ["download", "checks"], ["checks", "eval_results", "feedback", "upload"]])

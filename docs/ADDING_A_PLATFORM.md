@@ -362,8 +362,19 @@ cd /home/coder/pipeline-wt/<name>/worker
 UV_PROJECT_ENVIRONMENT=/home/coder/pipeline/worker/.venv ~/.local/bin/uv run --no-sync --with pytest python -m pytest tests -q
 ```
 
-`worker/tests/test_conformance.py` applies the kit to `FakeConnector` under every profile, and to a small CLI-style
-connector (`ExampleCliConnector`). Read it when you write your own.
+`worker/tests/test_conformance.py` applies the kit to:
+
+- `FakeConnector` under every profile;
+- `HelixConnector` under every profile whose `connector` is `helix`, the drafts included. It replays the answers in
+  `worker/tests/fixtures/connectors/helix/` and checks the return types of `download`, `upload` and `author` against a
+  scripted runner. Those answers are hand-written in the shapes the connector parses, so replace them with real
+  read-only recordings when the connector's commands change;
+- every connector `platforms/__init__.py` exports, built with no arguments: the shape and gating checks under each
+  profile that names it. A new connector gets these checks as soon as it is exported, so its constructor must not
+  reach the platform;
+- a small CLI-style connector (`ExampleCliConnector`).
+
+Read it when you write your own.
 
 ## Step 7. Use golden tasks as positive fixtures
 
