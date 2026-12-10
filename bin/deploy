@@ -1,0 +1,785 @@
+#!/bin/bash
+# Blue-green releases of the task pipeline. docs/DEPLOYMENT.md has the layout, what each step checks and how to recover.
+#
+#   bin/deploy status                              live and idle release, drift of the live tree, recent deploys
+#   bin/deploy deploy [<commit>|main] [--force]    build and verify a merged commit in the idle slot, then switch to it
+#   bin/deploy rollback [--force]                  switch back to the idle slot's earlier release, if it is still intact
+#   bin/deploy init [<commit>|main] [--force]      one-time switch-over from the single checkout at /home/coder/pipeline
+#
+# A commit can go live only if it is on origin/main AND came through a pull request that was merged into main. Nothing
+# skips that gate. --force skips only the quiet check (a family mid-activity would be cut off by the restart).
+# Every path and command can be replaced through a DEPLOY_* variable (deploy/tests/ runs every flow on a fake host).
+set -euo pipefail
+umask 022
+
+LIVE=${DEPLOY_LIVE:-/home/coder/pipeline}               # mount point of the live release (today: the single checkout)
+ROOT=${DEPLOY_ROOT:-/home/coder/pipeline-deploy}        # blue/, green/ and the LIVE file
+DATA=${DEPLOY_DATA:-/home/coder/pipeline-data}          # runtime data, bind-mounted at $LIVE/data
+DEV=${DEPLOY_DEV:-/home/coder/pipeline-dev}             # the development repository after the switch-over
+REMOTE=${DEPLOY_REMOTE:-https://github.com/vimalyad/task-pipeline.git}
+REPO=${DEPLOY_REPO:-vimalyad/task-pipeline}             # GitHub owner/name, for the merged pull request check
+LOCK=${DEPLOY_LOCK:-/run/lock/pipeline-deploy.lock}
+HISTORY=${DEPLOY_HISTORY:-$DATA/deploy/history.jsonl}
+SYSTEMD_DIR=${DEPLOY_SYSTEMD_DIR:-/etc/systemd/system}
+SBIN=${DEPLOY_SBIN:-/usr/local/sbin}
+TOOLS=${DEPLOY_TOOLS:-/opt/pipeline-tools}
+UV=${DEPLOY_UV:-/home/coder/.local/bin/uv}
+WAIT_S=${DEPLOY_WAIT_S:-180}         # health: how long the ports may take to answer
+STABLE_S=${DEPLOY_STABLE_S:-30}      # health: worker and drafter must stay up, without a restart, this long
+ARTIFACTS=${DEPLOY_ARTIFACTS:-api/target/pipeline-api.jar worker/.venv/bin/python mcp/.venv/bin/python web/dist/index.html}
+read -r -a SYSTEMCTL <<<"${DEPLOY_SYSTEMCTL:-sudo -n systemctl}"
+read -r -a LIVECTL <<<"${DEPLOY_LIVECTL:-sudo -n /usr/local/sbin/pipeline-live}"
+read -r -a GH <<<"${DEPLOY_GH:-/usr/bin/gh}"
+read -r -a SBX <<<"${DEPLOY_SBX:-sudo -n /usr/local/sbin/pipeline-sbx}"
+read -r -a CURL <<<"${DEPLOY_CURL:-curl}"
+read -r -a AS_ROOT <<<"${DEPLOY_SUDO-sudo -n}"        # prefix for writes to $SYSTEMD_DIR and $SBIN (empty: none)
+OWNER=()
+if [ "${#AS_ROOT[@]}" -gt 0 ]; then OWNER=(-o root -g root); fi
+# DEPLOY_BUILD, DEPLOY_VERIFY, DEPLOY_REPLAY, DEPLOY_QUIET and DEPLOY_HEALTH replace the built-in steps of the same name.
+
+APPS=(pipeline-api pipeline-worker pipeline-instruction-drafter pipeline-mcp)
+TIMERS=(pipeline-health.timer pipeline-lessons.timer pipeline-watchdog.timer)
+TIMER_RUNS=(pipeline-health.service pipeline-lessons.service pipeline-watchdog.service)
+PROXY=pipeline-proxy
+STORES=(pipeline-kafka pipeline-temporal)
+LIVE_UNIT=pipeline-live.service
+PR=""
+STEP=0
+
+# ------------------------------------------------------------------------------------------------------------ helpers
+# Output never decides the flow: a closed terminal must not turn a good switch into a failed one.
+say() { printf '%s\n' "$*" 2>/dev/null || true; }
+step() {
+  STEP=$((STEP + 1))
+  printf '\n[%s] step %d: %s\n' "$(date -u +%H:%M:%S)" "$STEP" "$*" 2>/dev/null || true
+}
+# From the first service stop to the end, a hang-up, Ctrl-C or TERM must not leave a half-switched host.
+critical() { trap '' HUP INT TERM; }
+warn() { printf 'deploy: warning: %s\n' "$*" >&2; }
+die() {
+  printf 'deploy: %s\n' "$*" >&2
+  exit 1
+}
+now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+actor() { printf '%s' "${USER:-$(id -un)}"; }
+short() { printf '%s' "${1:0:12}"; }
+sctl() {
+  say "   systemctl $*"
+  "${SYSTEMCTL[@]}" "$@"
+}
+livectl() {
+  say "   pipeline-live $*"
+  "${LIVECTL[@]}" "$@"
+}
+as_root() { "${AS_ROOT[@]}" "$@"; }
+other() {
+  case "$1" in
+    blue) echo green ;;
+    green) echo blue ;;
+    *) die "not a colour: $1" ;;
+  esac
+}
+
+live_colour() {
+  local c
+  [ -f "$ROOT/LIVE" ] || return 1
+  c=$(tr -d '[:space:]' <"$ROOT/LIVE")
+  case "$c" in
+    blue | green) printf '%s\n' "$c" ;;
+    *) return 1 ;;
+  esac
+}
+
+# rel <slot> <key>: one field of the slot's .release marker (empty when there is no marker)
+rel() {
+  [ -f "$1/.release" ] || return 0
+  sed -n "/^$2=/{s/^$2=//p;q;}" "$1/.release"
+}
+
+# write_release <slot> <commit> <pr> <how>: the marker that makes a slot a release (rollback target)
+write_release() {
+  local tmp
+  tmp=$(mktemp "$1/.release.XXXXXX") || return 1
+  printf 'commit=%s\npr=%s\ndeployed_at=%s\ndeployed_by=%s\nvia=%s\n' "$2" "$3" "$(now)" "$(actor)" "$4" >"$tmp" &&
+    chmod 644 "$tmp" && mv -f "$tmp" "$1/.release"
+}
+
+jstr() {
+  local s=$1
+  s=${s//\\/\\\\}
+  s=${s//\"/\\\"}
+  s=$(printf '%s' "$s" | tr -d '\000-\037')
+  printf '"%s"' "$s"
+}
+
+# history_add <action> <from> <to> <commit> <pr> <result> [detail]: one JSON line in $HISTORY
+history_add() {
+  local pr=null
+  if [[ ${5:-} =~ ^[0-9]+$ ]]; then pr=$5; fi
+  mkdir -p "$(dirname "$HISTORY")" 2>/dev/null || {
+    warn "cannot create $(dirname "$HISTORY")"
+    return 0
+  }
+  printf '{"time":%s,"action":%s,"from":%s,"to":%s,"commit":%s,"pr":%s,"actor":%s,"result":%s,"detail":%s}\n' \
+    "$(jstr "$(now)")" "$(jstr "$1")" "$(jstr "$2")" "$(jstr "$3")" "$(jstr "$4")" "$pr" "$(jstr "$(actor)")" \
+    "$(jstr "$6")" "$(jstr "${7:-}")" >>"$HISTORY" || warn "cannot write $HISTORY"
+}
+
+take_lock() {
+  mkdir -p "$(dirname "$LOCK")" 2>/dev/null || true
+  exec 9>>"$LOCK" || die "cannot open the lock file $LOCK"
+  flock -n 9 || die "another bin/deploy is running (lock: $LOCK); wait for it to finish"
+}
+
+# hook <DEPLOY_ value> <built-in function> <args...>: run the replacement command if one is set, else the built-in step
+hook() {
+  local spec=$1 fn=$2
+  shift 2
+  if [ -n "$spec" ]; then
+    local -a cmd
+    read -r -a cmd <<<"$spec"
+    "${cmd[@]}" "$@"
+  else
+    "$fn" "$@"
+  fi
+}
+
+drift() { git -C "$1" --no-optional-locks status --porcelain 2>&1 || true; }
+
+mounts_under() {
+  [ -r /proc/self/mountinfo ] || return 1
+  awk -v r="$1" '$5 == r || index($5, r "/") == 1 { f = 1 } END { exit !f }' /proc/self/mountinfo
+}
+
+same_fs() { [ "$(stat -c %d "$1")" = "$(stat -c %d "$2")" ]; }
+
+# --------------------------------------------------------------------------------------------------- built-in steps
+build_default() {
+  local slot=$1
+  (
+    export JAVA_HOME="$TOOLS/jdk" PATH="$TOOLS/jdk/bin:$TOOLS/maven/bin:$TOOLS/node/bin:$PATH"
+    unset UV_PROJECT_ENVIRONMENT VIRTUAL_ENV
+    say "   web: npm ci, npm run build" && cd "$slot/web" && npm ci --no-audit --no-fund --loglevel=error && npm run build &&
+      say "   api: mvn package" && cd "$slot/api" && mvn -q -B -DskipTests package &&
+      say "   worker: uv sync --locked" && cd "$slot/worker" && "$UV" sync -q --locked --python 3.12 &&
+      say "   mcp: uv sync --locked" && cd "$slot/mcp" && "$UV" sync -q --locked --python 3.12
+  )
+}
+
+# Temporal determinism: replay the running families' histories against the workflow code in <slot>'s jar
+replay_default() {
+  say "   replay check: running families against $1/api/target/pipeline-api.jar"
+  "$TOOLS/jdk/bin/java" -cp "$1/api/target/pipeline-api.jar" -Dloader.main=pipeline.workflow.ReplayCheck \
+    org.springframework.boot.loader.launch.PropertiesLauncher --running
+}
+
+verify_default() {
+  local slot=$1
+  (
+    unset UV_PROJECT_ENVIRONMENT VIRTUAL_ENV
+    say "   worker tests" && cd "$slot/worker" &&
+      "$UV" run -q --no-sync --with pytest python -m pytest tests -q -p no:cacheprovider
+  ) || return 1
+  replay_default "$slot"
+}
+
+quiet_default() {
+  (cd "$LIVE/worker" && .venv/bin/python -m pipeline_worker.health --quiet)
+}
+
+unit_state() { "${SYSTEMCTL[@]}" show -p ActiveState -p SubState -p MainPID -p NRestarts "$1" | sort | tr '\n' ' '; }
+
+health_default() {
+  local deadline=$((SECONDS + WAIT_S)) port code u before after
+  for port in 8080 8090 8081; do
+    while :; do
+      code=$("${CURL[@]}" -s -o /dev/null -m 5 -w '%{http_code}' "http://127.0.0.1:$port/" 2>/dev/null || true)
+      if [ -n "$code" ] && [ "$code" != 000 ]; then break; fi
+      if [ "$SECONDS" -ge "$deadline" ]; then
+        say "   port $port does not answer after ${WAIT_S}s"
+        return 1
+      fi
+      sleep 3
+    done
+    say "   port $port answers (HTTP $code)"
+  done
+  before=""
+  for u in pipeline-worker pipeline-instruction-drafter; do
+    before+="$(unit_state "$u")"
+    if [[ $before != *"ActiveState=active"* ]] || [[ $(unit_state "$u") != *"ActiveState=active"* ]]; then
+      say "   $u is not active"
+      return 1
+    fi
+  done
+  say "   worker and drafter active; watching them for ${STABLE_S}s"
+  sleep "$STABLE_S"
+  after=""
+  for u in pipeline-worker pipeline-instruction-drafter; do after+="$(unit_state "$u")"; done
+  if [ "$before" != "$after" ]; then
+    say "   worker or drafter restarted or changed state: before [$before] after [$after]"
+    return 1
+  fi
+  "${SBX[@]}" selftest >/dev/null || {
+    say "   pipeline-sbx selftest failed"
+    return 1
+  }
+  say "   pipeline-sbx selftest ok"
+  return 0
+}
+
+# ------------------------------------------------------------------------------------------------------------- gate
+resolve_commit() {
+  local slot=$1 t=$2
+  if [ "$t" = main ]; then
+    git -C "$slot" rev-parse -q --verify 'refs/remotes/origin/main^{commit}' || die "origin/main is missing in $slot"
+  else
+    [[ $t =~ ^[0-9a-fA-F]{7,40}$ ]] || die "give a commit as a hex sha, or 'main' (not '$t')"
+    git -C "$slot" rev-parse -q --verify "$t^{commit}" || die "unknown commit $t (is it pushed to GitHub?)"
+  fi
+}
+
+merged_pr() {
+  "${GH[@]}" api "repos/$REPO/commits/$1/pulls" \
+    --jq '[.[] | select(.merged_at != null and .base.ref == "main") | .number] | first // empty'
+}
+
+# gate <slot> <sha> <live sha or empty>: sets PR, or stops the whole run
+gate() {
+  local slot=$1 sha=$2 live_sha=$3 out
+  git -C "$slot" merge-base --is-ancestor "$sha" refs/remotes/origin/main ||
+    die "refusing $(short "$sha"): it is not on origin/main. Merge it through a pull request first."
+  say "   on origin/main: yes"
+  out=$(merged_pr "$sha") || die "refusing $(short "$sha"): could not ask GitHub which pull request merged it"
+  [[ $out =~ ^[0-9]+$ ]] ||
+    die "refusing $(short "$sha"): no merged pull request into main contains it (was it pushed straight to main?)"
+  PR=$out
+  say "   merged through pull request #$PR"
+  if [ -n "$live_sha" ] && [ "$sha" = "$live_sha" ]; then die "refusing $(short "$sha"): it is already live"; fi
+  return 0
+}
+
+# ------------------------------------------------------------------------------------------------------------ slots
+prepare_slot() {
+  local slot=$1 sha=$2
+  if [ ! -d "$slot/.git" ]; then
+    say "   $slot is not a checkout"
+    return 1
+  fi
+  if [ -L "$slot/data" ] || mountpoint -q "$slot/data" 2>/dev/null; then
+    say "   $slot/data is a symlink or a mount point; refusing to clean the slot"
+    return 1
+  fi
+  if [ -d "$slot/data" ] && [ -n "$(ls -A "$slot/data")" ]; then
+    say "   $slot/data is not empty; refusing to clean the slot"
+    return 1
+  fi
+  rm -f "$slot/.release" || return 1 # from here on this slot no longer holds a release
+  chmod -R u+w "$slot" || return 1
+  git -C "$slot" -c advice.detachedHead=false checkout -q --force --detach "$sha" || return 1
+  git -C "$slot" clean -ffdxq -e /data || return 1
+  mkdir -p "$slot/data" || return 1
+  [ "$(git -C "$slot" rev-parse HEAD)" = "$sha" ] || return 1
+  say "   $slot: $(git -C "$slot" log -1 --format='%h %s' "$sha")"
+}
+
+# The tree of a release is read-only (not .git, the data mount point or the marker), so the idle release stays intact.
+protect_slot() {
+  local slot=$1
+  find "$slot" -mindepth 1 -maxdepth 1 ! -name .git ! -name data ! -name '.release*' ! -type l \
+    -exec chmod -R a-w {} + || return 1
+  git -C "$slot" update-index -q --refresh >/dev/null 2>&1 || true
+}
+
+# --------------------------------------------------------------------------------------------------------- switching
+stop_apps() {
+  sctl stop "${TIMERS[@]}" "${TIMER_RUNS[@]}" && sctl stop "${APPS[@]}"
+}
+
+start_apps() {
+  # restart, not start: a unit that something started meanwhile must also come up on the new release
+  sctl restart "$PROXY" && sctl restart "${APPS[@]}" && sctl start "${TIMERS[@]}"
+}
+
+switch_to() {
+  stop_apps || return 1
+  livectl switch "$1" || return 1
+  start_apps
+}
+
+# abort <action> <from> <to> <commit> <pr> <stage> [detail]: a failure before anything was stopped
+abort() {
+  history_add "$1" "$2" "$3" "$4" "$5" aborted "$6${7:+: $7}"
+  die "$1 stopped at '$6'${7:+ ($7)}. Nothing was stopped or switched; $2 is still live."
+}
+
+quiet_check() {
+  local force=$1 out
+  shift
+  if [ "$force" = 1 ]; then
+    say "   skipped (--force)"
+    return 0
+  fi
+  if out=$(hook "${DEPLOY_QUIET:-}" quiet_default 2>&1); then
+    say "   quiet"
+    return 0
+  fi
+  printf '%s\n' "$out" | sed 's/^/   /'
+  abort "$@" quiet "a family is mid-activity; wait, or use --force"
+}
+
+# go_live <action> <from> <to> <commit> <pr>: switch, health check, automatic switch back on failure
+go_live() {
+  local action=$1 from=$2 to=$3 sha=$4 pr=$5
+  critical
+  step "switch $from -> $to"
+  history_add "$action" "$from" "$to" "$sha" "$pr" started
+  switch_to "$to" || back_out "$@" switch
+  step "health check ($to)"
+  hook "${DEPLOY_HEALTH:-}" health_default || back_out "$@" health
+  write_release "$ROOT/$to" "$sha" "$pr" "$action" || warn "could not write $ROOT/$to/.release"
+  protect_slot "$ROOT/$to" || warn "could not make $ROOT/$to read-only"
+  history_add "$action" "$from" "$to" "$sha" "$pr" ok
+  say ""
+  say "$to is live: $(short "$sha") (pull request #$pr). $from keeps the previous release: bin/deploy rollback"
+}
+
+back_out() {
+  local action=$1 from=$2 to=$3 sha=$4 pr=$5 stage=$6 detail
+  step "$stage failed on $to: switching back to $from"
+  if switch_to "$from" && hook "${DEPLOY_HEALTH:-}" health_default; then
+    detail="switched back to $from, which is healthy"
+  else
+    detail="switched back to $from, but it is NOT healthy: check it by hand (docs/DEPLOYMENT.md)"
+  fi
+  history_add "$action" "$from" "$to" "$sha" "$pr" failed "$stage; $detail"
+  die "$action failed at '$stage'; $detail"
+}
+
+# ---------------------------------------------------------------------------------------------------------- commands
+cmd_status() {
+  local live idle c slot rc head d role
+  if ! live=$(live_colour); then
+    say "not switched over: $ROOT/LIVE is missing, so $LIVE is still the single checkout (docs/DEPLOYMENT.md, 'Switch-over')"
+    return 0
+  fi
+  idle=$(other "$live")
+  for c in "$live" "$idle"; do
+    slot=$ROOT/$c
+    role=idle
+    if [ "$c" = "$live" ]; then role=live; fi
+    rc=$(rel "$slot" commit)
+    if [ -n "$rc" ]; then
+      printf '%-5s %-5s %s  PR #%s  deployed %s by %s (%s)\n' "$role" "$c" "$(short "$rc")" "$(rel "$slot" pr)" \
+        "$(rel "$slot" deployed_at)" "$(rel "$slot" deployed_by)" "$(rel "$slot" via)"
+    elif [ "$role" = live ]; then
+      printf '%-5s %-5s NO RELEASE MARKER: checked out at %s; a switch to it did not finish (docs/DEPLOYMENT.md, recovery)\n' \
+        "$role" "$c" "$(short "$(git -C "$slot" rev-parse -q --verify HEAD || echo '?')")"
+    else
+      printf '%-5s %-5s no release: checked out at %s (never live, or rebuilt by a later attempt)\n' \
+        "$role" "$c" "$(short "$(git -C "$slot" rev-parse -q --verify HEAD || echo '?')")"
+    fi
+  done
+  slot=$ROOT/$idle
+  rc=$(rel "$slot" commit)
+  if [ -n "$rc" ] && [ "$(git -C "$slot" rev-parse -q --verify HEAD || true)" = "$rc" ] && [ -z "$(drift "$slot")" ]; then
+    say "rollback: ready (bin/deploy rollback goes to $idle $(short "$rc"))"
+  else
+    say "rollback: not possible ($idle holds no intact release)"
+  fi
+  slot=$ROOT/$live
+  rc=$(rel "$slot" commit)
+  head=$(git -C "$slot" rev-parse -q --verify HEAD || echo '?')
+  d=$(drift "$slot")
+  if [ -n "$rc" ] && [ "$head" != "$rc" ]; then
+    say "drift: $live is checked out at $(short "$head"), not at its release $(short "$rc")"
+  elif [ -n "$d" ]; then
+    say "drift: the live tree differs from its commit:"
+    printf '%s\n' "$d" | sed 's/^/       /'
+  else
+    say "drift: none"
+  fi
+  say "mount: $({ "${LIVECTL[@]}" status 2>&1 || true; } | tr '\n' ' ')"
+  say ""
+  say "recent deploys ($HISTORY):"
+  if [ -s "$HISTORY" ]; then
+    tail -n "${DEPLOY_HISTORY_LINES:-10}" "$HISTORY" | python3 -c '
+import json, sys
+for line in sys.stdin:
+    try:
+        h = json.loads(line)
+    except ValueError:
+        print("  " + line.rstrip())
+        continue
+    pr = "PR #%s" % h["pr"] if h.get("pr") is not None else "no PR"
+    print("  %s  %-8s %-5s -> %-5s %s  %-8s by %s  %s%s" % (
+        h.get("time"), h.get("action"), h.get("from") or "-", h.get("to"), (h.get("commit") or "")[:12], pr,
+        h.get("actor"), h.get("result"), (": " + h["detail"]) if h.get("detail") else ""))
+'
+  else
+    say "  (none)"
+  fi
+}
+
+cmd_deploy() {
+  local target=main force=0 a live idle slot sha live_sha
+  for a in "$@"; do
+    case "$a" in
+      --force) force=1 ;;
+      -*) die "unknown option $a (usage: bin/deploy deploy [<commit>|main] [--force])" ;;
+      *) target=$a ;;
+    esac
+  done
+  take_lock
+  live=$(live_colour) || die "no live colour in $ROOT/LIVE: run the switch-over first (bin/deploy init)"
+  idle=$(other "$live")
+  slot=$ROOT/$idle
+  say "live: $live; the new release is built in $idle ($slot)"
+
+  step "fetch origin in $idle"
+  git -C "$slot" fetch -q --prune origin || die "git fetch failed in $slot"
+  sha=$(resolve_commit "$slot" "$target") || exit 1
+  live_sha=$(rel "$ROOT/$live" commit)
+  if [ -z "$live_sha" ]; then
+    # The live slot was never confirmed (a switch to it did not finish, e.g. a reboot mid-deploy). Building over the idle
+    # slot would destroy the last release that passed its health check, so go back to that one first.
+    if [ -n "$(rel "$slot" commit)" ]; then
+      die "refusing: $live is live without a release marker (an earlier switch did not finish) and $idle holds the last" \
+        "verified release. Run 'bin/deploy rollback' first, then deploy again."
+    fi
+    live_sha=$(git -C "$ROOT/$live" rev-parse -q --verify HEAD || true)
+  fi
+
+  step "gate $(short "$sha")$([ "$target" = main ] && echo ' (origin/main)')"
+  gate "$slot" "$sha" "$live_sha"
+
+  step "prepare $idle"
+  prepare_slot "$slot" "$sha" || abort deploy "$live" "$idle" "$sha" "$PR" prepare
+  step "build $idle"
+  hook "${DEPLOY_BUILD:-}" build_default "$slot" || abort deploy "$live" "$idle" "$sha" "$PR" build
+  step "verify $idle (worker tests, replay check against the new jar)"
+  hook "${DEPLOY_VERIFY:-}" verify_default "$slot" || abort deploy "$live" "$idle" "$sha" "$PR" verify
+  step "quiet check"
+  quiet_check "$force" deploy "$live" "$idle" "$sha" "$PR"
+
+  go_live deploy "$live" "$idle" "$sha" "$PR"
+}
+
+cmd_rollback() {
+  local force=0 a live idle slot rc head d f pr
+  for a in "$@"; do
+    case "$a" in
+      --force) force=1 ;;
+      *) die "usage: bin/deploy rollback [--force]" ;;
+    esac
+  done
+  take_lock
+  live=$(live_colour) || die "no live colour in $ROOT/LIVE: run the switch-over first (bin/deploy init)"
+  idle=$(other "$live")
+  slot=$ROOT/$idle
+
+  step "check that $idle holds an intact earlier release"
+  rc=$(rel "$slot" commit)
+  [ -n "$rc" ] || die "refusing: $idle has no release marker (it never went live, or a later deploy attempt rebuilt it)"
+  head=$(git -C "$slot" rev-parse -q --verify HEAD) || die "refusing: $slot is not a usable checkout"
+  [ "$head" = "$rc" ] || die "refusing: $idle is checked out at $(short "$head"), not at its release $(short "$rc")"
+  d=$(drift "$slot")
+  [ -z "$d" ] || die "refusing: the $idle tree differs from its commit: $d"
+  for f in $ARTIFACTS; do
+    [ -e "$slot/$f" ] || die "refusing: $idle is missing $f, so its build is not intact"
+  done
+  pr=$(rel "$slot" pr)
+  say "   $idle: $(short "$rc"), pull request #$pr, deployed $(rel "$slot" deployed_at)"
+
+  step "replay check against the $idle jar"
+  hook "${DEPLOY_REPLAY:-}" replay_default "$slot" ||
+    abort rollback "$live" "$idle" "$rc" "$pr" replay "running families would not replay on the older workflow code"
+  step "quiet check"
+  quiet_check "$force" rollback "$live" "$idle" "$rc" "$pr"
+
+  go_live rollback "$live" "$idle" "$rc" "$pr"
+}
+
+# ------------------------------------------------------------------------------------------------- init (switch-over)
+DONE=" "
+INSTALLED=()  # files init wrote under $SYSTEMD_DIR and $SBIN
+BACKED_UP=()  # "<file>|<backup>" for files that existed before
+MADE_DIRS=()  # drop-in folders init created
+WAS_ACTIVE=() # units that were running before init stopped them
+HAD_CADDY=0
+STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+
+mark() { DONE="$DONE$1 "; }
+was_installed() { [[ " ${INSTALLED[*]:-} " == *" $1 "* ]]; }
+done_has() { [[ $DONE == *" $1 "* ]]; }
+
+install_one() {
+  local src=$1 dst=$2 mode=$3 dir
+  dir=$(dirname "$dst")
+  if [ ! -d "$dir" ]; then
+    as_root mkdir -p "$dir" || return 1
+    MADE_DIRS+=("$dir")
+  fi
+  if [ -e "$dst" ] || [ -L "$dst" ]; then
+    as_root cp -a "$dst" "$dst.bak-$STAMP" || return 1
+    BACKED_UP+=("$dst|$dst.bak-$STAMP")
+    say "   backup: $dst.bak-$STAMP"
+  fi
+  INSTALLED+=("$dst")
+  as_root install -m "$mode" "${OWNER[@]}" "$src" "$dst" || return 1
+  say "   installed $dst"
+}
+
+install_files() {
+  local src=$1/deploy/bluegreen f
+  mark install
+  install_one "$src/pipeline-live" "$SBIN/pipeline-live" 0755 || return 1
+  install_one "$src/systemd/$LIVE_UNIT" "$SYSTEMD_DIR/$LIVE_UNIT" 0644 || return 1
+  for f in "$src"/systemd/*.service.d/blue-green.conf; do
+    install_one "$f" "$SYSTEMD_DIR/$(basename "$(dirname "$f")")/blue-green.conf" 0644 || return 1
+  done
+  sctl daemon-reload && sctl enable "$LIVE_UNIT"
+}
+
+uninstall_files() {
+  local i j dst rc=0 restored
+  for ((i = ${#INSTALLED[@]} - 1; i >= 0; i--)); do
+    dst=${INSTALLED[i]}
+    restored=0
+    for ((j = 0; j < ${#BACKED_UP[@]}; j++)); do
+      if [ "${BACKED_UP[j]%%|*}" = "$dst" ]; then
+        as_root mv -f "${BACKED_UP[j]#*|}" "$dst" || rc=1
+        restored=1
+      fi
+    done
+    if [ "$restored" = 0 ]; then as_root rm -f "$dst" || rc=1; fi
+  done
+  for ((i = ${#MADE_DIRS[@]} - 1; i >= 0; i--)); do as_root rmdir "${MADE_DIRS[i]}" || rc=1; done
+  return "$rc"
+}
+
+remove_root() {
+  local c
+  case "$ROOT" in /?*) ;; *) return 1 ;; esac
+  if mounts_under "$ROOT"; then
+    warn "something is mounted under $ROOT; leaving it in place"
+    return 1
+  fi
+  for c in blue green; do
+    if [ -d "$ROOT/$c/data" ] && [ -n "$(ls -A "$ROOT/$c/data" 2>/dev/null)" ]; then
+      warn "$ROOT/$c/data is not empty; leaving $ROOT in place"
+      return 1
+    fi
+  done
+  chmod -R u+w "$ROOT" 2>/dev/null || true
+  rm -rf "$ROOT"
+}
+
+# A failure before anything was stopped: remove the half-made slots so init can run again.
+init_early_exit() {
+  local rc=$?
+  if [ "$rc" != 0 ] && [ -e "$ROOT" ]; then
+    say ""
+    say "init stopped before any service was touched; removing $ROOT"
+    remove_root || warn "remove $ROOT by hand before running init again"
+  fi
+}
+
+stop_for_init() {
+  local u
+  mark stop
+  for u in "${STORES[@]}" "${APPS[@]}" "$PROXY" "${TIMERS[@]}"; do
+    if "${SYSTEMCTL[@]}" is-active --quiet "$u"; then WAS_ACTIVE+=("$u"); fi
+  done
+  say "   running before the switch-over: ${WAS_ACTIVE[*]:-none}"
+  sctl stop "${TIMERS[@]}" "${TIMER_RUNS[@]}" && sctl stop "${APPS[@]}" && sctl stop "$PROXY" && sctl stop "${STORES[@]}"
+}
+
+move_data() {
+  if [ -e "$LIVE/data/caddy" ]; then HAD_CADDY=1; fi
+  mv "$LIVE/data" "$DATA" || return 1
+  mark data
+}
+
+move_dev() {
+  mv "$LIVE" "$DEV" || return 1
+  mark dev
+  say "   git worktree repair (it names each worktree whose link it rewrites)"
+  git -C "$DEV" worktree repair
+}
+
+make_mount_point() {
+  mkdir "$LIVE" || return 1
+  mark mkdir
+}
+
+switch_blue() {
+  mark switch
+  livectl switch blue
+}
+
+start_for_init() {
+  sctl start "$LIVE_UNIT" && sctl start "${STORES[@]}" && sctl restart "${APPS[@]}" && sctl restart "$PROXY" &&
+    sctl start "${TIMERS[@]}"
+}
+
+# Put the single-checkout layout back exactly as it was, then start what was running.
+init_revert() {
+  local stage=$1 ok=1 u
+  local -a start_now=()
+  set +e
+  step "$stage failed: putting the previous layout back"
+  sctl stop "${TIMERS[@]}" "${TIMER_RUNS[@]}"
+  sctl stop "${APPS[@]}"
+  sctl stop "$PROXY"
+  sctl stop "${STORES[@]}"
+  if done_has install; then livectl umount || warn "pipeline-live umount failed"; fi
+  if mountpoint -q "$LIVE/data" 2>/dev/null || mountpoint -q "$LIVE" 2>/dev/null; then
+    die "revert stopped: $LIVE is still mounted. Finish by hand: docs/DEPLOYMENT.md, 'Manual revert of the switch-over'"
+  fi
+  if done_has install; then
+    if was_installed "$SYSTEMD_DIR/$LIVE_UNIT"; then sctl disable "$LIVE_UNIT" || ok=0; fi
+    uninstall_files || ok=0
+    sctl daemon-reload || ok=0
+    # Only clears the unit's state: with the drop-ins gone nothing requires it, so this stops no other unit (the tunnel).
+    if was_installed "$SYSTEMD_DIR/$LIVE_UNIT"; then sctl stop "$LIVE_UNIT" || ok=0; fi
+  fi
+  if done_has mkdir; then
+    rmdir "$LIVE" || die "revert stopped: $LIVE is not empty, so $DEV cannot move back. Finish by hand: docs/DEPLOYMENT.md"
+  fi
+  if done_has dev; then
+    if mv "$DEV" "$LIVE"; then
+      git -C "$LIVE" worktree repair || ok=0
+    else
+      die "revert stopped: could not move $DEV back to $LIVE. Finish by hand: docs/DEPLOYMENT.md"
+    fi
+  fi
+  if done_has data; then
+    mv "$DATA" "$LIVE/data" || die "revert stopped: could not move $DATA back to $LIVE/data. Finish by hand"
+    if [ "$HAD_CADDY" = 0 ] && [ -d "$LIVE/data/caddy" ]; then rm -rf "$LIVE/data/caddy"; fi
+  fi
+  remove_root || ok=0
+  for u in "${STORES[@]}" "${APPS[@]}" "$PROXY" "${TIMERS[@]}"; do
+    if [[ " ${WAS_ACTIVE[*]:-} " == *" $u "* ]]; then start_now+=("$u"); fi
+  done
+  if [ "${#start_now[@]}" -gt 0 ]; then sctl start "${start_now[@]}" || ok=0; fi
+  if [ "$ok" = 1 ]; then
+    die "init failed at '$stage'. The previous layout is back and the services that were running are started again."
+  fi
+  die "init failed at '$stage'. The layout is back, but some revert steps failed (see above); check docs/DEPLOYMENT.md."
+}
+
+late() {
+  local stage=$1
+  shift
+  step "$stage"
+  "$@" || init_revert "$stage"
+}
+
+cmd_init() {
+  local target=main force=0 a me sha f out
+  for a in "$@"; do
+    case "$a" in
+      --force) force=1 ;;
+      -*) die "unknown option $a (usage: bin/deploy init [<commit>|main] [--force])" ;;
+      *) target=$a ;;
+    esac
+  done
+  take_lock
+
+  step "check the current layout"
+  me=$(readlink -f "$0")
+  case "$me" in
+    "$LIVE"/*) die "run init from a checkout outside $LIVE (it is about to move), e.g. a worktree in /home/coder/pipeline-wt" ;;
+  esac
+  if [ -L "$LIVE" ] || [ ! -d "$LIVE/.git" ]; then
+    die "$LIVE is not a git checkout with its own .git folder: nothing to switch over"
+  fi
+  git -C "$LIVE" rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "$LIVE is not a usable git checkout"
+  if mountpoint -q "$LIVE"; then die "$LIVE is a mount point: the switch-over has already run (bin/deploy status)"; fi
+  for a in "$ROOT" "$DATA" "$DEV"; do
+    if [ -e "$a" ] || [ -L "$a" ]; then die "$a already exists: the switch-over has already run, or a failed run left it"; fi
+  done
+  if [ -L "$LIVE/data" ] || [ ! -d "$LIVE/data" ]; then die "$LIVE/data is missing or a symlink"; fi
+  if mountpoint -q "$LIVE/data"; then die "$LIVE/data is a mount point"; fi
+  same_fs "$LIVE/data" "$(dirname "$DATA")" || die "$(dirname "$DATA") is not on the filesystem of $LIVE/data (the data moves by rename)"
+  same_fs "$LIVE" "$(dirname "$DEV")" || die "$(dirname "$DEV") is not on the filesystem of $LIVE"
+  say "   $LIVE is a checkout ($(git -C "$LIVE" symbolic-ref -q --short HEAD || echo detached)); $ROOT, $DATA and $DEV are free"
+
+  trap init_early_exit EXIT
+  step "clone blue and green from $REMOTE"
+  mkdir -p "$ROOT"
+  for a in blue green; do
+    git clone -q --no-checkout "$REMOTE" "$ROOT/$a" || die "git clone into $ROOT/$a failed"
+    git -C "$ROOT/$a" config core.hooksPath .githooks
+  done
+  sha=$(resolve_commit "$ROOT/blue" "$target") || exit 1
+
+  step "gate $(short "$sha")$([ "$target" = main ] && echo ' (origin/main)')"
+  gate "$ROOT/blue" "$sha" ""
+
+  step "prepare blue and green"
+  prepare_slot "$ROOT/blue" "$sha" || die "preparing blue failed"
+  prepare_slot "$ROOT/green" "$sha" || die "preparing green failed"
+  for f in deploy/bluegreen/pipeline-live "deploy/bluegreen/systemd/$LIVE_UNIT"; do
+    [ -f "$ROOT/blue/$f" ] || die "the release $(short "$sha") has no $f: it predates the blue-green layout"
+  done
+  step "build blue"
+  hook "${DEPLOY_BUILD:-}" build_default "$ROOT/blue" || die "building blue failed"
+  step "verify blue (worker tests, replay check against the new jar)"
+  hook "${DEPLOY_VERIFY:-}" verify_default "$ROOT/blue" || die "verifying blue failed"
+  step "quiet check"
+  if [ "$force" = 1 ]; then
+    say "   skipped (--force)"
+  elif out=$(hook "${DEPLOY_QUIET:-}" quiet_default 2>&1); then
+    say "   quiet"
+  else
+    printf '%s\n' "$out" | sed 's/^/   /'
+    die "not quiet: a family is mid-activity; wait, or use --force"
+  fi
+  trap - EXIT
+  critical
+
+  # From here on every failure puts the previous layout back.
+  late "stop the timers, app services, proxy, Kafka and Temporal (not the tunnel, ngrok or Postgres)" stop_for_init
+  late "move $LIVE/data to $DATA" move_data
+  late "move $LIVE to $DEV and repair its worktrees" move_dev
+  late "create the empty mount point $LIVE" make_mount_point
+  late "install pipeline-live, $LIVE_UNIT and the drop-ins (with backups), daemon-reload" install_files "$ROOT/blue"
+  late "mount blue at $LIVE" switch_blue
+  late "start Kafka and Temporal, then the app services, proxy and timers" start_for_init
+  step "health check (blue)"
+  hook "${DEPLOY_HEALTH:-}" health_default || init_revert "health check"
+
+  write_release "$ROOT/blue" "$sha" "$PR" init || warn "could not write $ROOT/blue/.release"
+  protect_slot "$ROOT/blue" || warn "could not make $ROOT/blue read-only"
+  history_add init "" blue "$sha" "$PR" ok
+  say ""
+  say "switch-over done: blue ($(short "$sha"), pull request #$PR) is live at $LIVE (read-only), data at $DATA."
+  say "The development repository is now $DEV; its worktrees were repaired. Backups of replaced files end in .bak-$STAMP."
+  say "Next releases: bin/deploy deploy. Check: bin/deploy status."
+}
+
+usage() {
+  sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+case "${1:-}" in
+  status) cmd_status ;;
+  deploy)
+    shift
+    cmd_deploy "$@"
+    ;;
+  rollback)
+    shift
+    cmd_rollback "$@"
+    ;;
+  init)
+    shift
+    cmd_init "$@"
+    ;;
+  -h | --help | help) usage ;;
+  *)
+    usage >&2
+    exit 2
+    ;;
+esac
