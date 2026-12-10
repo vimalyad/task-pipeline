@@ -189,6 +189,12 @@ class TierShadowTest {
     }
 
     @Test
+    void aProfileThatDecidesAnIncompleteLadderDoesNotMatch() {
+        TierRules rules = new TierRules(List.of(Map.of("when", "true", "tier", "HARD")), List.of("HARD"), null);
+        assertEquals(false, TierShadow.compare(Map.of("tier", "HARD"), rules).get("match"));
+    }
+
+    @Test
     void otherEventsAreIgnored() {
         for (String type : List.of("tier.shadow", "family.final", "run.finished", "tier.overridden")) {
             Map<String, Object> ev = decided("x", "fam-a", 1, hardLadder("HARD"));
