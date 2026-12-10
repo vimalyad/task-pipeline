@@ -92,8 +92,8 @@ def cmd_capture(a) -> int:
         print(f"provenance: {task_work_dir(task) / 'capture.json'}")
         return 0
     rec = cap.capture(Path(a.task_dir), prof, task=task, image=a.image)
-    print(json.dumps({k: rec[k] for k in ("run", "rc", "outputs", "images", "base_commit", "log_errors", "problems",
-                                          "out_dir")}, indent=2))
+    print(json.dumps({k: rec[k] for k in ("run", "rc", "outputs", "images", "base_commit", "log_errors", "warnings",
+                                          "problems", "out_dir")}, indent=2))
     if rec["problems"]:
         return 1
     print("look at every file in out_dir; if it shows the bug (not an error screen), file it with:\n"
@@ -195,7 +195,7 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--task")
     s.add_argument("--stage", action="append", help="a deterministic rv stage (repeatable)")
     s.add_argument("--llm-backend", choices=["claude-code"], help="run the rv judges through the gateway")
-    s.add_argument("--probe", action="store_true", help="run rv probe through the gateway (advisory, slow)")
+    s.add_argument("--probe", action="store_true", help="run rv probe with Claude Code on Bedrock (advisory, slow, billed)")
     s.add_argument("--oracle", action="store_true", help="one Harbor oracle trial on local Docker")
     s.add_argument("--no-media", action="store_true", help="skip the media checks (before the capture)")
     s.add_argument("--json", action="store_true")

@@ -12,7 +12,8 @@ run is a formality rather than a discovery (see docs/swe-qc-gates.md):
 
 rv 0.0.155 ignores --skip-judges for this realm and a blocking failure in one stage skips every later stage, so each
 deterministic stage runs on its own. rv's global judge and probe mode would bill the OpenRouter key in ~/.rv, which is
-not ours, so judges and probes never run without an explicit backend.
+not ours, so judges and probes never run without an explicit backend. Judges are pipeline work (the gateway);
+probes measure a model (Bedrock).
 
 What is SERVER-ONLY and cannot be cleared here (surfaced in the report, never silently "passed"):
   * Media ablation, the Realism judge, the duplicate PR-link check, the Evaluation rollouts.
@@ -196,8 +197,18 @@ def run_rv_judges(task_dir, profile, llm_backend: str, *, out_dir: Path | None =
     return {"ran": True, "rc": rep.get("_rc"), "results": results}
 
 
+def probe_env() -> dict:
+    """Probes measure a model, so they run on Bedrock only (never the gateway): Claude Code with the Bedrock key."""
+    from .common import BEDROCK_ENV, read_env_file
+    b = read_env_file(BEDROCK_ENV)
+    if not b.get("AWS_BEARER_TOKEN_BEDROCK") or not b.get("AWS_REGION"):
+        raise RuntimeError(f"no Bedrock key or region in {BEDROCK_ENV}")
+    return base_env({"AWS_BEARER_TOKEN_BEDROCK": b["AWS_BEARER_TOKEN_BEDROCK"], "AWS_REGION": b["AWS_REGION"],
+                     "CLAUDE_CODE_USE_BEDROCK": "1"})
+
+
 def run_rv_probe(task_dir, mode: str = "all", runner=None, timeout_s: int = 3600, agent: str = "claude-code") -> dict:
-    """`rv probe -M <mode> --agent <agent>` through the gateway. Advisory: ok=True means no defects (exit 0)."""
+    """`rv probe -M <mode> --agent <agent>` with Claude Code on Bedrock. Advisory: ok=True means no defects."""
     task_dir = Path(task_dir)
     if not agent:
         return {"ran": False, "ok": None, "exit_code": None, "error": "probes run only with an explicit agent"}
@@ -206,8 +217,7 @@ def run_rv_probe(task_dir, mode: str = "all", runner=None, timeout_s: int = 3600
         if runner is not None:
             proc = runner(cmd)
         else:
-            from .engines import gateway_env
-            proc = subprocess.run(docker_group(cmd), cwd="/tmp", env=gateway_env(), capture_output=True, text=True,
+            proc = subprocess.run(docker_group(cmd), cwd="/tmp", env=probe_env(), capture_output=True, text=True,
                                   timeout=timeout_s)
     except FileNotFoundError:
         return {"ran": False, "ok": None, "exit_code": None, "error": "rv not found on PATH"}
