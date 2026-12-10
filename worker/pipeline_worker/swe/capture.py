@@ -6,9 +6,9 @@ The recipe lives outside the task, in the profile's capture dir (~/helix-work/<t
               `ARG TASK_IMAGE` / `FROM ${TASK_IMAGE}` and may not COPY or ADD anything, so /app stays the repository at
               the base commit exactly as the task image holds it.
 
-The toolkit, not the recipe, starts the container: `--network none`, a read-only root with tmpfs scratch space, every
-capability dropped, no new privileges, a process limit and the profile's CPU and memory caps. Only /output is writable
-on the host side. A capture never enters the task by itself: `capture` stores the run's outputs and provenance and
+The toolkit, not the recipe, starts the container: `--network none`, a read-only root with tmpfs scratch space, the
+host's unprivileged user, every capability dropped, no new privileges, a process limit and the profile's CPU and
+memory caps. Only /output is writable on the host side. A capture never enters the task by itself: `capture` stores the run's outputs and provenance and
 checks the media limits; a person looks at the files and accepts the run with `--accept "<what the media shows>"`,
 which copies them into environment/media/ and sets task.toml media_types. The provenance (base commit, image IDs,
 recipe hashes, the container command, the log, the output hashes and the review note) stays in
@@ -37,6 +37,15 @@ class CaptureError(RuntimeError):
     pass
 
 
+def looks_blank(path: Path) -> bool:
+    """A PNG that compresses to almost nothing is almost one colour: an empty screen, not an app."""
+    data = Path(path).read_bytes()
+    if not data.startswith(b"\x89PNG") or len(data) < 24:
+        return False
+    w, h = int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+    return w * h > 0 and len(data) < 0.004 * w * h
+
+
 def recipe_dir(task: str, profile=None) -> Path:
     tmpl = ((getattr(profile, "data", {}) or {}).get("capture") or {}).get("dir") if profile is not None else None
     if tmpl:
@@ -62,15 +71,18 @@ def recipe_problems(recipe: Path) -> list[str]:
     return out
 
 
-def run_argv(image: str, recipe: Path, out: Path, name: str, cpus: str = "2", memory: str = "4g") -> list[str]:
-    """The one way a capture container starts: no network, read-only root, no capabilities, only /output writable."""
+def run_argv(image: str, recipe: Path, out: Path, name: str, cpus: str = "2", memory: str = "4g",
+             user: str | None = None) -> list[str]:
+    """The one way a capture container starts: no network, read-only root, no capabilities, an unprivileged user (the
+    host user, so the outputs are ours), and only /output writable."""
+    user = user or f"{os.getuid()}:{os.getgid()}"
     return docker_argv(
         "run", "--rm", "--name", name, "--platform", "linux/amd64", "--network", "none", "--read-only",
-        "--tmpfs", "/tmp:rw,exec,size=1g", "--tmpfs", "/run:rw,size=64m", "--tmpfs", "/var/tmp:rw,size=256m",
-        "--tmpfs", "/root:rw,size=256m", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-        "--pids-limit", "512", f"--cpus={cpus}", f"--memory={memory}", "-e", "HOME=/root", "-e", "LANG=C.UTF-8",
-        "-v", f"{recipe}:/capture:ro", "-v", f"{out}:/output", "--workdir", "/app", "--entrypoint", "bash",
-        image, "/capture/inside.sh")
+        "--tmpfs", "/tmp:rw,exec,size=1g,mode=1777", "--tmpfs", "/run:rw,size=64m",
+        "--tmpfs", "/var/tmp:rw,size=256m,mode=1777", "--user", user, "--cap-drop", "ALL",
+        "--security-opt", "no-new-privileges", "--pids-limit", "512", f"--cpus={cpus}", f"--memory={memory}",
+        "-e", "HOME=/tmp", "-e", "LANG=C.UTF-8", "-v", f"{recipe}:/capture:ro", "-v", f"{out}:/output",
+        "--workdir", "/app", "--entrypoint", "bash", image, "/capture/inside.sh")
 
 
 def _image_id(ref: str) -> str:
@@ -98,7 +110,6 @@ def capture(task_dir: Path, profile=None, *, task: str | None = None, image: str
     work = task_work_dir(task) / "capture-runs" / stamp
     out = work / "out"
     out.mkdir(parents=True)
-    os.chmod(out, 0o777)
     if image is None:
         from .harness import build_image
         image = build_image(task_dir, task_work_dir(task) / "logs")["tag"]
@@ -130,7 +141,8 @@ def capture(task_dir: Path, profile=None, *, task: str | None = None, image: str
         "seconds": round(time.time() - t0, 1), "rc": rc, "images": images,
         "recipe": {f.name: {"sha256": sha256_file(f), "text": f.read_text(errors="replace")[:20000]}
                    for f in sorted(recipe.iterdir()) if f.is_file() and f.name in ("Dockerfile", "inside.sh")},
-        "container_argv": argv, "isolation": {"network": "none", "read_only_root": True, "cap_drop": "ALL"},
+        "container_argv": argv, "isolation": {"network": "none", "read_only_root": True, "cap_drop": "ALL",
+                                              "user": argv[argv.index("--user") + 1]},
         "log": str(work / "container.log"), "log_errors": sorted(set(ERROR_MARKERS.findall(log)))[:20],
         "outputs": [{"name": f.name, "bytes": f.stat().st_size, "sha256": sha256_file(f), "kind": swe_media.sniff(f)}
                     for f in files],
@@ -148,6 +160,7 @@ def capture(task_dir: Path, profile=None, *, task: str | None = None, image: str
         problems.append("write media files directly into /output, not into subfolders")
     problems += swe_media.file_problems(files, profile)
     record["problems"] = problems
+    record["warnings"] = [f"{f.name} is almost one colour: an empty screen?" for f in files if looks_blank(f)]
     if problems:
         record["review"] = {"status": "rejected", "by": "checks", "note": "; ".join(problems)}
     write_json(work / "capture-run.json", record)

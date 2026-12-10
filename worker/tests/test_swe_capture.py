@@ -75,6 +75,7 @@ def test_the_container_is_isolated(tmp_path):
     assert args[args.index("--cap-drop") + 1] == "ALL" and "no-new-privileges" in args
     assert f"{tmp_path / 'recipe'}:/capture:ro" in args and f"{tmp_path / 'out'}:/output" in args
     assert args[-2:] == ["img:1", "/capture/inside.sh"] and "--pids-limit" in args
+    assert not args[args.index("--user") + 1].startswith("0:")
 
 
 def test_capture_records_provenance_and_waits_for_review(tmp_path, monkeypatch):
@@ -149,3 +150,19 @@ def test_raw_image_ids_and_missing_recipes_are_refused(tmp_path, monkeypatch):
     _recipe()
     with pytest.raises(cap.CaptureError, match="by tag"):
         cap.capture(t, PROFILE, task="demo-cap", image="sha256:" + "b" * 64)
+
+
+def test_an_almost_blank_png_is_flagged(tmp_path, monkeypatch):
+    import struct
+    import zlib
+    raw = b"".join(b"\x00" + b"\x00\x00\x00" * 400 for _ in range(300))
+    ihdr = struct.pack(">IIBBBBB", 400, 300, 8, 2, 0, 0, 0)
+
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+    black = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
+    t = _task(tmp_path)
+    _recipe(dockerfile=False)
+    monkeypatch.setattr(cap, "run", FakeDocker(outputs={"bug.png": black}))
+    rec = cap.capture(t, PROFILE, task="demo-cap", image="helix-local/demo:latest")
+    assert rec["problems"] == [] and rec["warnings"] == ["bug.png is almost one colour: an empty screen?"]
