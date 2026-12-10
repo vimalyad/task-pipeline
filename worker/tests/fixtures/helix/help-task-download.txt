@@ -1,0 +1,11 @@
+Download a task, or pull updates for the current task folder
+
+Usage: helix task download [OPTIONS] [REFERENCE]
+
+Arguments:
+  [REFERENCE]  Task name from task list, task ID, or quoted task URL; defaults to the current task
+
+Options:
+      --directory <DIRECTORY>  Choose a folder inside your configured task root; an existing folder is linked and its files kept
+      --output <OUTPUT>        Output format; jsonl prints a JSON line per progress event, then the result [default: human] [possible values: human, json, jsonl]
+  -h, --help                   Print help

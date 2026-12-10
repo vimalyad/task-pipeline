@@ -1,0 +1,7 @@
+Show your setup and work waiting to upload
+
+Usage: helix status [OPTIONS]
+
+Options:
+      --output <OUTPUT>  Output format; jsonl prints a JSON line per progress event, then the result [default: human] [possible values: human, json, jsonl]
+  -h, --help             Print help

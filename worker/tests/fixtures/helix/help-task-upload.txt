@@ -1,0 +1,16 @@
+Upload changes to a task downloaded from Helix
+
+Usage: helix task upload [OPTIONS] [REFERENCE]
+
+Arguments:
+  [REFERENCE]  Task name from task list, task ID, or quoted task URL; defaults to the current task and must match it
+
+Options:
+      --allow-deletes       Accept this upload's file deletions without being asked (for scripts and agents)
+      --output <OUTPUT>     Output format; jsonl prints a JSON line per progress event, then the result [default: human] [possible values: human, json, jsonl]
+      --allow-other-author  Change another author's task without being asked (for scripts and agents)
+  -h, --help                Print help
+
+Dependency folders stay on this computer, because the task's Dockerfile installs them:
+node_modules, .venv and __pycache__, a venv folder holding pyvenv.cfg, and a target folder
+beside Cargo.toml.

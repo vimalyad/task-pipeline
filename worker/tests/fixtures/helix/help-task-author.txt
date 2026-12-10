@@ -1,0 +1,18 @@
+Author a downloaded task with Codex or Claude Code
+
+Usage: helix task author [OPTIONS] [PATH]
+
+Arguments:
+  [PATH]  Open a task directory; defaults to the current directory
+
+Options:
+      --new                 Always start a new session
+      --output <OUTPUT>     Output format; jsonl prints a JSON line per progress event, then the result [default: human] [possible values: human, json, jsonl]
+      --resume [<SESSION>]  Continue an earlier session: by ID, or pick one (listed without a terminal)
+      --list                List this task's sessions without starting one
+      --prompt <TEXT>       Run one scripted turn with this prompt instead of the agent's terminal
+      --harness <AGENT>     The coding agent of a new session (default: codex); a resumed session keeps its own [possible values: codex, claude]
+      --upload-only         Send saved sessions Helix doesn't have yet, without launching an agent
+  -h, --help                Print help
+
+By default, continue the most recently used resumable session on the first page, or start a new session. Use --new to start fresh.

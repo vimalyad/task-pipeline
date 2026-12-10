@@ -1,0 +1,8 @@
+List tasks available to you
+
+Usage: helix task list [OPTIONS]
+
+Options:
+      --output <OUTPUT>      Output format; jsonl prints a JSON line per progress event, then the result [default: human] [possible values: human, json, jsonl]
+      --pipeline <PIPELINE>  List only this pipeline's tasks, by pipeline slug or ID
+  -h, --help                 Print help

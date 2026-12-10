@@ -1,0 +1,20 @@
+{
+ "ok": true,
+ "code": "OK",
+ "message": "task status",
+ "data": {
+  "access": "owner",
+  "conflicts": 0,
+  "folder": "/home/user/helix-tasks/swe_multimodal/tasks/pygments-c-c-lexer-multi-line-comment-after-include-loses-comment-coloring",
+  "kept_aside": [],
+  "local_changes": 1,
+  "next": "Run helix task download to get the changes from Helix.",
+  "refused": [],
+  "relinked": false,
+  "remote": {
+   "changes": 1,
+   "known": true
+  },
+  "upload_blocked": null
+ }
+}

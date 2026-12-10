@@ -1,0 +1,7 @@
+Run this local task's reference solution and verifier with Harbor and Docker
+
+Usage: helix task oracle [OPTIONS]
+
+Options:
+      --output <OUTPUT>  Output format; jsonl prints a JSON line per progress event, then the result [default: human] [possible values: human, json, jsonl]
+  -h, --help             Print help

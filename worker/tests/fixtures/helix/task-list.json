@@ -1,0 +1,20 @@
+{
+ "ok": true,
+ "code": "OK",
+ "message": "tasks listed",
+ "data": {
+  "tasks": [
+   {
+    "directory": "/home/user/helix-tasks/swe_multimodal/tasks/pygments-c-c-lexer-multi-line-comment-after-include-loses-comment-coloring",
+    "download_command": "helix task download pygments-c-c-lexer-multi-line-comment-after-include-loses-comment-coloring",
+    "downloaded": true,
+    "name": "pygments-c-c-lexer-multi-line-comment-after-include-loses-comment-coloring",
+    "pipeline": "swe_multimodal",
+    "read_only": false,
+    "state": "editable",
+    "task_id": "01a25bd5-95ad-7022-8658-8bff9bb64fdd",
+    "url": "https://helix.micro1.ai/pipelines/01a154d7-9d9d-7533-9c26-85b2563f63bf/tasks/01a25bd5-95ad-7022-8658-8bff9bb64fdd"
+   }
+  ]
+ }
+}

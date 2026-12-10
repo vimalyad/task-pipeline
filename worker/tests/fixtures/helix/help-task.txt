@@ -1,0 +1,23 @@
+Create, author, upload, and download tasks, and resolve file conflicts
+
+Usage: helix task [OPTIONS] <COMMAND>
+
+Commands:
+  oracle      Run this local task's reference solution and verifier with Harbor and Docker
+  run         Run the Evaluation stage that runs on your computer, with Harbor and your own subscription
+  author      Author a downloaded task with Codex or Claude Code
+  list        List tasks available to you
+  download    Download a task, or pull updates for the current task folder
+  upload      Upload changes to a task downloaded from Helix
+  conflicts   Compare conflicting files and choose which version to keep
+  references  Download the claimed idea brief and reference files outside the task folder
+  checks      View or download expert results without model identities or raw execution files
+  status      Show the current task and files waiting to upload
+  zip         Zip a task folder so you can upload it on the Helix website
+  repair      Fix what helix task upload refuses, after showing the changes and asking
+  unlink      Unlink this folder locally, preserving its files and the task on Helix
+  help        Print this message or the help of the given subcommand(s)
+
+Options:
+      --output <OUTPUT>  Output format; jsonl prints a JSON line per progress event, then the result [default: human] [possible values: human, json, jsonl]
+  -h, --help             Print help

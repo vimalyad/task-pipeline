@@ -1,0 +1,14 @@
+Save results as JSON or one run as a ZIP; never overwrite an existing file
+
+Usage: helix task checks download [OPTIONS] [REFERENCE]
+
+Arguments:
+  [REFERENCE]  Task name from task list, task ID, or quoted task URL; defaults to the current task
+
+Options:
+      --output <OUTPUT>            Output format; jsonl prints a JSON line per progress event, then the result [default: human] [possible values: human, json, jsonl]
+      --stage <STAGE>              Save only results from this stage; omit it with --format zip [default: all] [possible values: all, oracle, rollouts, checks]
+      --destination <DESTINATION>  Save outside the task root; defaults to a unique file in ~/.micro1-helix/results/
+      --format <FORMAT>            Export JSON results (default) or a sanitized run ZIP [default: json] [possible values: json, zip]
+      --run <RUN_ID>               Run ID from checks list --output json; required with --format zip
+  -h, --help                       Print help

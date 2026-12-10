@@ -1,0 +1,11 @@
+Download the claimed idea brief and reference files outside the task folder
+
+Usage: helix task references download [OPTIONS] [REFERENCE]
+
+Arguments:
+  [REFERENCE]  Task name from task list, task ID, or quoted task URL; defaults to the current task
+
+Options:
+      --destination <DESTINATION>  Save references outside your configured task root
+      --output <OUTPUT>            Output format; jsonl prints a JSON line per progress event, then the result [default: human] [possible values: human, json, jsonl]
+  -h, --help                       Print help

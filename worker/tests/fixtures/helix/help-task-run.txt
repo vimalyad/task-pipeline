@@ -1,0 +1,35 @@
+Run the Evaluation stage that runs on your computer, with Harbor and your own subscription
+
+Usage: helix task run [OPTIONS]
+
+Options:
+      --output <OUTPUT>  Output format; jsonl prints a JSON line per progress event, then the result [default: human] [possible values: human, json, jsonl]
+      --stage <NAME>     Stage by name, as the pipeline names it; defaults to the stage that runs on your computer
+      --model <SLUG>     Run only this model of the stage, by slug, such as openai/gpt-5.3-codex
+      --untracked        Record nothing on Helix and keep the results on this computer
+      --replace          Give up an open tracked run of the stage and start a new one; its unreported attempts use retries
+      --parallel <N>     Run fewer attempts at the same time, across all models, than the stage's Runs at a time; never more
+      --runs <N>         With --untracked, run fewer attempts of each model in total than the stage's Runs; never more
+  -h, --help             Print help
+
+Needs uv and Docker; Helix runs harbor==0.25.0 through uv, one harbor run per model, on a copy
+of the task folder. Codex models use your ChatGPT sign-in in ~/.codex/auth.json (run codex
+login). Claude Code models use CLAUDE_CODE_OAUTH_TOKEN, or the token helix auth claude saved
+(run claude setup-token, then helix auth claude). Sign-ins stay on this computer and are never
+uploaded. Harbor gets only the environment variables it needs, never the rest of yours. On an
+Apple Silicon Mac, Docker emulates a task image built for amd64; if its build crashes, turn on
+Rosetta: Docker Desktop → Settings → General → "Use Rosetta for x86_64/amd64 emulation on
+Apple Silicon", or Rancher Desktop → Preferences → Virtual Machine → Emulation: VZ with
+Rosetta. Then restart Docker.
+
+Tracked: when the folder matches the task's current revision on Helix and an Evaluation of
+those files waits on the stage, the run is the runs it still needs, and Helix records every
+attempt that started and an evidence ZIP, then the local results are deleted. Results Helix
+did not take stay here, and the next helix task run uploads them first. Untracked: with local
+changes, or with --untracked, the run is all the stage's runs, or fewer with --untracked
+--runs, nothing is recorded and the results stay in ~/.micro1-helix/runs/.
+
+An attempt with a reward is graded, even when the agent also failed, such as by running out of
+time; it passed with reward 1.0. An attempt without a reward, or one you stop with Ctrl-C, uses
+one of the stage's 2 retries; an attempt that never started costs nothing. The command exits
+non-zero when a tracked run records nothing.
