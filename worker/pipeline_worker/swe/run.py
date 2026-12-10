@@ -218,7 +218,7 @@ def run(pr: str, *, workdir, driver: Optional[Driver] = None, profile=None,
         min_p2p = int(((getattr(profile, "data", {}) or {}).get("build") or {}).get("min_pass_to_pass", 0)) \
             if compute_tests else 0
         br = d.assemble(tdir, source=m["source"], base_commit=m["base_commit"], head=m["head"],
-                        test_cmd=m.get("test_cmd"), description=m.get("description", ""),
+                        test_cmd=m.get("test_cmd"),  # the PR title stays out of task.toml: it can name the fix
                         compute_tests=compute_tests, pr=m.get("num"), work_dir=work, engine=engine,
                         fix_rounds=d.fix_rounds if engine else 0, gold_repeats=d.gold_repeats,
                         growth_rounds=d.growth_rounds if compute_tests else 0, aim_p2p=d.aim_p2p,
