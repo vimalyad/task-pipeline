@@ -52,12 +52,14 @@ A recipe is a folder outside the task:
   `FROM ${TASK_IMAGE}`, have no other `FROM`, and never `COPY` or `ADD`, so `/app` stays the repository at the base
   commit exactly as the task image holds it.
 
-The toolkit starts the container itself: `--network none`, read-only root with tmpfs scratch space, all capabilities
-dropped, no new privileges, a process limit and the profile's `[capture]` CPU and memory caps. Only `/output` is
-writable. Each run records the base commit, image IDs, recipe hashes, the container command, the log (with error
+The toolkit starts the container itself: `--network none`, read-only root with tmpfs scratch space (`HOME=/tmp`),
+the host's unprivileged user, all capabilities dropped, no new privileges, a process limit and the profile's
+`[capture]` CPU and memory caps. Only `/output` is writable. Run as root without capabilities, xterm exits before
+starting its command, which is why the container runs as the host user. Each run records the base commit, image IDs, recipe hashes, the container command, the log (with error
 markers such as tracebacks flagged) and the output hashes. The media checks (limits, names, real file type) run on the
 outputs; a run that fails them cannot be accepted. A file check cannot tell a bug from a launcher-error screen, so a
-person must look at the files and say what they show before `--accept` files them.
+person must look at the files and say what they show before `--accept` files them; a PNG that is almost one colour
+is flagged as a likely empty screen.
 
 ## Prescreen
 
