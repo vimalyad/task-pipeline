@@ -25,7 +25,7 @@ async def sweeper():
         await asyncio.sleep(float(settings().get("harbor", {}).get("sweep_every_min", 60)) * 60)
         try:
             r = await asyncio.to_thread(harbor_runs.sweep_once)
-            log.info("sweeper: %s", r)
+            (log.info if r.get("ok", True) else log.warning)("sweeper: %s", r)
         except Exception as e:
             log.warning("sweeper failed: %s", e)
 
@@ -33,7 +33,7 @@ async def sweeper():
 async def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     threading.Thread(target=spool_replayer, daemon=True).start()
-    reaped = await asyncio.to_thread(proc.reap_stale, harbor_runs.delete_trial_sandboxes)
+    reaped = await asyncio.to_thread(proc.reap_stale, harbor_runs.delete_job_sandboxes)
     if reaped:
         log.warning("reaped %d leftover process groups from a previous worker: %s", len(reaped),
                     [(r.get("kind"), r.get("job") or r.get("family_id")) for r in reaped])
