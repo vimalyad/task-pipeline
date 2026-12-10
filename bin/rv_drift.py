@@ -28,7 +28,10 @@ import hashlib
 import json
 import re
 import sys
-import tomllib
+try:
+    import tomllib
+except ModuleNotFoundError:
+    sys.exit("rv_drift needs Python 3.11+: run it with worker/.venv/bin/python bin/rv_drift.py")
 from datetime import datetime, timezone
 from pathlib import Path
 
