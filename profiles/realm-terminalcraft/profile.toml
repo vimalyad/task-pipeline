@@ -1,0 +1,134 @@
+# Realm TerminalCraft: today's behaviour, written down as data.
+# Nothing reads this file yet. The running pipeline still takes these values from TaskFamilyWorkflowImpl (runLadder,
+# computeTier, decide), worker/pipeline_worker (validation.py, qc.py, drafter.py, harbor_runs.py), config/pipeline.toml
+# and the publisher. worker/tests/test_profiles.py fails if this file drifts from that code.
+
+[profile]
+schema_version = 1
+id = "realm-terminalcraft"
+platform = "realm"
+kind = "terminalcraft"
+connector = "realm"
+mode = "auto"
+
+[template]
+path = "config/template"            # built from software__receipts by deploy/make_template.py
+rv_realm = "terminalcraft"
+
+[source]
+from = ["approach-queue", "research-scout"]
+
+[build]
+authoring = "rv-opencode"           # [rv_build] enabled: opencode sessions inside an rv task folder (.rv/sessions)
+model = "amazon-bedrock/global.anthropic.claude-opus-5-5"
+max_repairs = 2                     # [pipeline] max_build_repairs
+required_files = [
+  "instruction.md", "task.toml", "environment/Dockerfile", "solution/solve.sh", "tests/test.sh",
+  "tests/Dockerfile", "tests/test_outputs.py", "dev/validate.py",
+]
+
+[checks]
+rv_realm = "terminalcraft"
+native = "worker/pipeline_worker/validation.py"   # structure, then dev/validate.py: reference and alternative solvers pass
+                                                  # every hidden case, wrong and shortcut solvers fail at least one
+agent_image_packages = ["curl", "xz-utils"]
+network_mode = "allowlist"                        # in [environment], [agent] and [verifier]
+blocking_probes = []
+
+[oracle]
+runs = 3                            # [pipeline] oracle_runs; every run must pass
+executor = "daytona"
+
+[review]
+policy = "qc-terminalcraft"
+rubric = "worker/pipeline_worker/qc.py"
+engine = "codex"
+areas = ["prompt_quality", "inputs", "verifier", "realism", "scope_fairness", "task_toml", "leakage_gameability",
+         "authorship", "data_sourcing"]
+recommendations = ["PASS", "HOLD", "FAIL"]
+
+[instruction]
+written_by = "human"
+rules = "worker/pipeline_worker/drafter.py"
+placeholder = "To be written by the author"
+container_paths = "/app/"
+words = { hard_min = 120, target_min = 300, target_max = 600, soft_max = 800 }
+banned = ["cheat", "ground rules", "internet", "web search", "github", "bans external sources", "talks about AI"]
+
+[evaluate.models]
+luna = { harness = "codex", model = "openai/gpt-6-luna" }
+haiku = { harness = "claude-code", model = "anthropic/claude-haiku-5-5" }
+sol = { harness = "codex", model = "openai/gpt-6.1-sol" }
+opus = { harness = "claude-code", model = "anthropic/claude-opus-5-5" }
+
+# Early stop: a stage ends as soon as its passes exceed stop_when_passes_exceed. Stages in one group run in parallel.
+[[evaluate.stages]]
+name = "luna"
+models = ["luna"]
+attempts = 4
+stop_when_passes_exceed = 3
+group = "luna_haiku"
+
+[[evaluate.stages]]
+name = "haiku"
+models = ["haiku"]
+attempts = 4
+stop_when_passes_exceed = 3
+group = "luna_haiku"
+
+[[evaluate.stages]]
+name = "sol"
+models = ["sol"]
+attempts = 8
+stop_when_passes_exceed = 6
+run_if = "haiku.blocked < 2 and luna.passes <= 3 and haiku.passes <= 3 and luna.passes + haiku.passes <= 5"
+
+[[evaluate.stages]]
+name = "opus"
+models = ["opus"]
+attempts = 4
+stop_when_passes_exceed = 2
+run_if = "sol.passes <= 4"
+
+[decide]
+tiers = ["NONE", "NONE_BLOCKED", "NONE_TOO_EASY", "NONE_ZERO_PASS", "EASY", "MEDIUM", "HARD"]
+rank = ["NONE", "EASY", "MEDIUM", "HARD"]   # best version: highest rank, ties to the later draft
+target = "HARD"                              # [pipeline] target_tier
+hardening_rounds = 3
+hardening_mode = "until_target"
+# computeTier, rule for rule
+rules = [
+  { requires = ["luna", "haiku"], when = "haiku.blocked >= 2", tier = "NONE_BLOCKED" },
+  { when = "not (luna.passes <= 3 and haiku.passes <= 3 and luna.passes + haiku.passes <= 5)", tier = "NONE_TOO_EASY" },
+  { when = "sol.passes > 6", tier = "EASY" },
+  { when = "sol.passes > 4 and luna.passes + haiku.passes + sol.passes == 0", tier = "NONE_ZERO_PASS" },
+  { when = "sol.passes > 4", tier = "MEDIUM" },
+  { when = "opus.blocked >= 2", tier = "NONE_BLOCKED" },
+  { when = "luna.passes + haiku.passes + sol.passes + opus.passes == 0", tier = "NONE_ZERO_PASS" },
+  { when = "opus.passes <= 2", tier = "HARD" },
+  { when = "true", tier = "MEDIUM" },
+]
+
+[decide.revise]                     # decide(): what a version below the target gets next
+NONE_BLOCKED = "reword"
+NONE_ZERO_PASS = "soften"
+NONE_TOO_EASY = "harden"
+below_target = "harden"
+
+[human]
+only = ["instruction.md", "run_rationale", "run_verdict", "review_reply"]
+ai_drafts = true                    # [pipeline] instruction_mode = "ai_draft": a labelled pre-screen draft; the human
+                                    # still writes the instruction that is submitted
+
+# Publisher today: upload after the author approves the exact package ZIP; Realm checks, the ladder, results and the
+# rework scan run by themselves; Submit for Review is pressed once every author item is written.
+[human.actions]
+upload = "approve"
+checks = "auto"
+run_eval = "auto"
+eval_results = "auto"
+feedback = "auto"
+submit = "auto"
+
+[limits]
+max_active_families = 2
