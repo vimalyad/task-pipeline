@@ -67,8 +67,10 @@ mounts. `status` needs no root.
 
 ### The drop-ins
 
-Every pipeline unit gets `Requires=pipeline-live.service` and `After=pipeline-live.service`: the API, worker, drafter,
-MCP server, proxy, tunnel, Kafka, Temporal, and the health, lessons and watchdog services. Some get more:
+Every pipeline unit gets `Wants=pipeline-live.service` and `After=pipeline-live.service`: the API, worker, drafter,
+MCP server, proxy, tunnel, Kafka, Temporal, and the health, lessons and watchdog services. That orders them after the
+mounts at boot. It is `Wants=`, not `Requires=`, so stopping or restarting `pipeline-live.service` never stops or
+restarts them (above all the tunnel, whose public URL would change). Some get more:
 
 | Unit | Extra change | Why |
 |---|---|---|

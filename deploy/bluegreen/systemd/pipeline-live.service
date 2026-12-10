@@ -1,8 +1,8 @@
 # Blue-green layout of the task pipeline (deploy/bluegreen/, installed by "bin/deploy init"; see docs/DEPLOYMENT.md).
 # Mounts the colour named in /home/coder/pipeline-deploy/LIVE read-only at /home/coder/pipeline and the shared data read-write
-# at /home/coder/pipeline/data. The pipeline units require this one through their blue-green.conf drop-ins, so they start
-# after it. Never restart this unit by hand: units that require it would restart too, among them pipeline-tunnel (whose
-# public URL would change). bin/deploy switches colours by calling the helper directly.
+# at /home/coder/pipeline/data. The pipeline units want this one through their blue-green.conf drop-ins, so they start
+# after it at boot. They use Wants=, not Requires=, so stopping or restarting this unit leaves them running (the tunnel's
+# public URL must not change). bin/deploy switches colours by calling the helper directly.
 [Unit]
 Description=Pipeline live release (bind mounts of the blue-green layout)
 RequiresMountsFor=/home/coder/pipeline-deploy /home/coder/pipeline-data
