@@ -62,7 +62,8 @@ public class TierShadow {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("java", java);
         out.put("profile", d.tier());
-        out.put("match", Objects.equals(d.tier(), java) || (d.tier() == null && javaRules == null));
+        out.put("match", (d.tier() == null && javaRules == null)
+                || (d.tier() != null && Objects.equals(d.tier(), java) && Objects.equals(d.tier(), javaRules)));
         out.put("java_rules", javaRules);
         out.put("rule", d.rule());
         if (d.missingStage() != null) out.put("missing_stage", d.missingStage());
