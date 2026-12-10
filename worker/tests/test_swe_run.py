@@ -12,7 +12,7 @@ class _BR:
 
 
 def _task_with_media(task_dir, media=True):
-    (task_dir / "dev").mkdir(parents=True, exist_ok=True)
+    task_dir.mkdir(parents=True, exist_ok=True)
     if media:
         (task_dir / "environment" / "media").mkdir(parents=True, exist_ok=True)
         (task_dir / "environment" / "media" / "bug.png").write_bytes(b"\x89PNG\r\n")
@@ -55,8 +55,10 @@ def test_full_run_stops_at_media_hold(tmp_path):
     assert res.done == ["resolve", "dedup", "download", "assemble", "oracle", "qc", "draft"]
     assert res.hold == "media"
     assert "note" in res.warnings
-    # state persisted for resume
-    state = json.loads((Path(res.task_dir) / "dev" / "run-state.json").read_text())
+    # state persisted for resume, outside the task folder
+    path = swe_run.state_path(Path(res.task_dir))
+    assert not str(path).startswith(res.task_dir) and not (Path(res.task_dir) / "dev").exists()
+    state = json.loads(path.read_text())
     assert state["hold"] == "media"
 
 
@@ -113,3 +115,23 @@ def test_resume_holds_on_missing_media(tmp_path):
                        task_dir=Path(res.task_dir), resume=True)
     assert res2.hold == "media"
     assert any("Media present" in p for p in res2.problems)
+
+
+def test_a_rerun_skips_the_stages_already_done(tmp_path):
+    d = _driver(tmp_path)
+    d.oracle = lambda task_dir: {"ok": False, "detail": "reward 0"}
+    res = swe_run.run("o/r#5", workdir=tmp_path, driver=d)
+    assert res.done == ["resolve", "dedup", "download", "assemble"] and not res.ok
+    d._calls.clear()
+    d.oracle = lambda task_dir: {"ok": True, "detail": "reward 1"}
+    res2 = swe_run.run("o/r#5", workdir=tmp_path, driver=d)
+    assert res2.ok and res2.hold == "media"
+    assert "resolve" not in d._calls and "assemble" not in d._calls and "qc" in d._calls
+
+
+def test_qc_without_media_reports_what_waits_on_the_person(tmp_path):
+    d = _driver(tmp_path)
+    d.qc = lambda task_dir, **kw: {"ready": True, "rv_check": {"ran": True, "ok": True}, "server_only": [],
+                                   "human_pending": ["swemultimodal/instruction-filled-out"]}
+    res = swe_run.run("o/r#5", workdir=tmp_path, driver=d)
+    assert res.ok and res.meta["qc"]["human_pending"] == ["swemultimodal/instruction-filled-out"]

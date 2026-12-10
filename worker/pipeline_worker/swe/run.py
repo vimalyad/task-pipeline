@@ -1,27 +1,36 @@
-"""End-to-end driver for one swe_multimodal task: PR -> verified, drafted folder at the media hold.
+"""End-to-end driver for one swe_multimodal task: PR -> verified folder with study facts, at the media hold.
 
-Chains the swe modules in order and stops at the first human hold:
+The one build path: the SweBuild activity (POST /api/swe/build) and `pipeline helix build` both call run(). It chains
+the swe modules in order and stops at the first human hold:
 
-    resolve  -> dedup -> download -> assemble(+compute_ids) -> oracle -> qc -> draft -> HOLD: media
+    resolve -> dedup -> download -> assemble -> oracle -> qc -> draft -> HOLD: media
 
-It is pure glue: no new task logic. Every step that needs an external tool (gh, helix, docker, rv) is
-a callable on ``Driver`` with a real default, so the orchestration -- sequencing, resume state, and
-stopping at human holds -- is testable with fakes. State persists to ``<task>/dev/run-state.json``;
-``resume=True`` re-runs QC with the captured media and reports the remaining human holds.
+  resolve   the PR's metadata (gh api, cached); it must be merged
+  dedup     the PR-identity ledger (one PR -> one task)
+  download  create the task folder from the platform's template (the name is kept for the event contract; a task
+            claimed on the platform is downloaded by the person, see docs/helix-swe.md)
+  assemble  swe.build.assemble: vendor, split, configs, F2P/P2P from the grading harness, growth, docstrings
+  oracle    one Harbor oracle trial on local Docker
+  qc        swe.qc.preflight without media (the media does not exist yet)
+  draft     study facts outside the task (swe.study); prose drafts only when a drafting agent is injected
 
-Honest boundaries kept: assist mode. The driver never writes instruction.md or any human-only field;
-drafts land in dev/ labelled, media/instruction/reasoning are human holds, upload is approve-gated.
+Every step that needs an external tool (gh, docker, rv, harbor, a model) is a callable on ``Driver`` with a real
+default, so the orchestration -- sequencing, cached stages, and stopping at human holds -- is testable with fakes. The
+run state lives outside the task, in ~/helix-work/<task>/build.json: a re-run for the same PR skips the stages already
+done, and ``resume=True`` re-runs QC with the accepted media and reports the remaining human holds.
+
+Assist mode: the driver never writes instruction.md or any human-only field; study drafts stay outside the task; the
+media comes from a reviewed capture; upload, claim and submit go through the connector, approve-gated.
 """
 from __future__ import annotations
 
 import json
-import shlex
-import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
 
-from . import build, dedup, drafter, qc
+from . import build, dedup, qc, study
+from .common import read_json, task_name, task_work_dir, write_json
 
 # Auto stages the driver runs, in order; everything after `media` is a human/connector hold.
 AUTO_STAGES = ("resolve", "dedup", "download", "assemble", "oracle", "qc", "draft")
@@ -43,7 +52,7 @@ class RunResult:
         return not self.problems
 
     def to_json(self) -> str:
-        return json.dumps(self.__dict__, indent=2)
+        return json.dumps(self.__dict__, indent=2, default=str)
 
 
 def _notify(d: "Driver", stage: str, res: "RunResult") -> None:
@@ -55,86 +64,109 @@ def _notify(d: "Driver", stage: str, res: "RunResult") -> None:
             pass
 
 
-def _state_path(task_dir: Path) -> Path:
-    return Path(task_dir) / "dev" / "run-state.json"
+def state_path(task_dir: Path) -> Path:
+    """The run state, outside the task folder: ~/helix-work/<task>/build.json."""
+    return task_work_dir(task_name(Path(task_dir))) / "build.json"
 
 
 def _save(res: RunResult) -> None:
     if res.task_dir:
-        p = _state_path(Path(res.task_dir))
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(res.to_json() + "\n")
+        write_json(state_path(Path(res.task_dir)), json.loads(res.to_json()))
 
 
 def _load(task_dir: Path) -> Optional[RunResult]:
-    p = _state_path(task_dir)
-    if not p.is_file():
+    d = read_json(state_path(Path(task_dir)), None)
+    if not isinstance(d, dict) or "pr" not in d:
         return None
-    d = json.loads(p.read_text())
-    return RunResult(**{k: d.get(k) for k in RunResult.__dataclass_fields__})
+    return RunResult(**{k: d.get(k) for k in RunResult.__dataclass_fields__ if k in d})
 
 
 # --- real default implementations (shell out; overridden in tests) -----------------------------
-def _resolve_pr_via_gh(pr: str) -> dict:
-    """Resolve a PR ref to {source, base_commit, head, test_cmd, description} with the gh CLI.
-    base_commit = merge-base(base, head) so the vendored repo is the pre-fix state."""
+def _resolve_pr(pr: str) -> dict:
+    """Resolve a PR ref to {source, base_commit, head, num, repo, description, language} through gh / the REST API."""
+    from .github import GitHub
     ident = dedup.pr_identity(pr)
     if not ident:
         raise RuntimeError(f"could not parse a PR identity from {pr!r}")
     repo, num = ident.split("#")
-    out = subprocess.run(["gh", "api", f"repos/{repo}/pulls/{num}"], capture_output=True,
-                         text=True, timeout=60)
-    if out.returncode != 0:
-        raise RuntimeError(f"gh api failed: {out.stderr.strip()[:300]}")
-    pr_data = json.loads(out.stdout)
-    base_sha, head_sha = pr_data["base"]["sha"], pr_data["head"]["sha"]
-    clone = f"https://github.com/{repo}.git"
-    return {"source": clone, "base_commit": base_sha, "head": head_sha,
-            "test_cmd": "pytest -rA", "description": (pr_data.get("title") or "").strip(),
-            "repo": repo, "num": num}
+    owner, name = repo.split("/")
+    data = GitHub().pull(owner, name, int(num))
+    if not data:
+        raise RuntimeError(f"no metadata for {ident} (not found, or the GitHub API refused)")
+    if not data.get("merged"):
+        raise RuntimeError(f"{ident} is not merged")
+    return {"source": f"https://github.com/{repo}.git", "base_commit": data["base"]["sha"], "head": data["head"]["sha"],
+            "num": int(num), "repo": repo, "description": (data.get("title") or "").strip(),
+            "language": str(((data.get("base") or {}).get("repo") or {}).get("language") or "").lower()}
 
 
-def _download_via_helix(pr: str, dest: Path) -> Path:
-    """Scaffold a task folder with `helix task download` (or init). Returns the task dir."""
+def _create_task(pr: str, dest: Path, profile=None) -> Path:
+    """The task folder, from the platform's template (an existing scaffold for the same task is kept)."""
     dest = Path(dest)
-    dest.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["helix", "task", "init", dest.name], cwd=dest.parent, capture_output=True,
-                   text=True, timeout=120)
-    return dest
+    if (dest / "task.toml").is_file():
+        return dest
+    from .common import template_dir
+    return build.scaffold(dest, dest.name, template_dir(profile))
+
+
+def _plain_engine():
+    from .engines import PlainEngine
+    return PlainEngine()
 
 
 @dataclass
 class Driver:
     """Injectable external-tool steps. Each defaults to the real implementation; tests pass fakes."""
-    resolve_pr: Callable[[str], dict] = _resolve_pr_via_gh
-    download: Callable[[str, Path], Path] = _download_via_helix
+    resolve_pr: Callable[[str], dict] = _resolve_pr
+    download: Callable[..., Path] = _create_task
     dedup_check: Callable = dedup.check_candidate
     assemble: Callable = build.assemble
-    make_test_runner: Optional[Callable] = None   # (meta, task_dir) -> run_tests(apply_gold)->log
+    make_test_runner: Optional[Callable] = None   # (meta, task_dir) -> run_tests(apply_gold) -> statuses or log
     oracle: Optional[Callable[[Path], dict]] = None   # (task_dir) -> {"ok": bool, "detail": str}
     qc: Callable = qc.preflight
     qc_runner: Optional[Callable] = None
-    draft_instruction: Callable = drafter.draft_instruction
-    draft_reasoning: Callable = drafter.draft_reasoning
+    draft_instruction: Callable = study.draft_instruction
+    draft_reasoning: Callable = study.draft_reasoning
     agent: Optional[Callable[[str], str]] = None
+    make_engine: Optional[Callable] = None        # () -> authoring engine for fix rounds and docstrings
     ledger_path: Optional[Path] = None
     run_probe: bool = False
+    fix_rounds: int = 4
+    gold_repeats: int = 2
+    growth_rounds: int = 4
+    aim_p2p: int = 100
+    docstrings: bool = True
     on_stage: Optional[Callable[[str, "RunResult"], None]] = None   # called after each stage (events)
+
+
+def _call_download(d: Driver, pr: str, dest: Path, profile) -> Path:
+    import inspect
+    try:
+        takes_profile = len(inspect.signature(d.download).parameters) >= 3
+    except (TypeError, ValueError):
+        takes_profile = False
+    return d.download(pr, dest, profile) if takes_profile else d.download(pr, dest)
 
 
 def run(pr: str, *, workdir, driver: Optional[Driver] = None, profile=None,
         task_dir: Optional[Path] = None, resume: bool = False) -> RunResult:
-    """Build one swe task from ``pr``, stopping at the first human hold. Idempotent per stage: a stage
-    already in the saved state is skipped. ``resume`` re-runs QC with captured media and advances the
-    human holds."""
+    """Build one swe task from ``pr``, stopping at the first human hold. Idempotent per stage: a stage already in the
+    saved state for this PR is skipped. ``resume`` re-runs QC with the accepted media and advances the human holds."""
     d = driver or Driver()
     workdir = Path(workdir)
 
     if resume and task_dir:
         res = _load(Path(task_dir)) or RunResult(pr=pr, task_dir=str(task_dir))
+        res.task_dir = res.task_dir or str(task_dir)
         return _resume(res, d, profile)
 
-    res = RunResult(pr=pr)
+    dest = Path(task_dir) if task_dir else workdir / _slug(pr)
+    saved = _load(dest) if (dest / "task.toml").is_file() or dest.is_dir() else None
+    if saved and dedup.pr_identity(saved.pr) == dedup.pr_identity(pr) and not saved.hold:
+        res = saved
+        res.problems = []
+    else:
+        res = RunResult(pr=pr)
 
     def step(name: str, fn) -> bool:
         """Run one stage; record + persist. Return True to continue, False to stop (problem/hold)."""
@@ -152,13 +184,11 @@ def run(pr: str, *, workdir, driver: Optional[Driver] = None, profile=None,
         _notify(d, name, res)
         return True
 
-    # 1. resolve
     def _resolve():
         res.meta = d.resolve_pr(pr)
     if not step("resolve", _resolve):
         return res
 
-    # 2. dedup (hard block on a known PR)
     def _dedup():
         verdict = d.dedup_check(pr, ledger_path=d.ledger_path)
         res.warnings.extend(verdict.get("warnings") or [])
@@ -167,30 +197,35 @@ def run(pr: str, *, workdir, driver: Optional[Driver] = None, profile=None,
     if not step("dedup", _dedup):
         return res
 
-    # 3. download / locate the task folder
     def _download():
-        dest = Path(task_dir) if task_dir else workdir / _slug(res.meta, pr)
-        res.task_dir = str(d.download(pr, dest))
+        res.task_dir = str(_call_download(d, pr, dest, profile))
     if not step("download", _download):
         return res
 
-    # 4. assemble (vendor -> split -> scaffold -> compute_ids -> validate)
     def _assemble():
         m = res.meta
-        compute_tests = d.make_test_runner(m, Path(res.task_dir)) if d.make_test_runner else None
-        br = d.assemble(Path(res.task_dir), source=m["source"], base_commit=m["base_commit"],
-                        head=m["head"], test_cmd=m.get("test_cmd", "pytest -rA"),
-                        description=m.get("description", ""), compute_tests=compute_tests)
+        tdir = Path(res.task_dir)
+        work = task_work_dir(task_name(tdir))
+        compute_tests = d.make_test_runner({**m, "work_dir": work}, tdir) if d.make_test_runner else None
+        engine = d.make_engine() if d.make_engine else None
+        min_p2p = int(((getattr(profile, "data", {}) or {}).get("build") or {}).get("min_pass_to_pass", 0)) \
+            if compute_tests else 0
+        br = d.assemble(tdir, source=m["source"], base_commit=m["base_commit"], head=m["head"],
+                        test_cmd=m.get("test_cmd"), description=m.get("description", ""),
+                        compute_tests=compute_tests, pr=m.get("num"), work_dir=work, engine=engine,
+                        fix_rounds=d.fix_rounds if engine else 0, gold_repeats=d.gold_repeats,
+                        growth_rounds=d.growth_rounds if compute_tests else 0, aim_p2p=d.aim_p2p,
+                        min_p2p=min_p2p, docstrings=d.docstrings and engine is not None)
         res.meta["manifest"] = getattr(br, "manifest", {})
+        res.warnings.extend(getattr(br, "warnings", None) or [])
         if getattr(br, "problems", None):
             raise RuntimeError("; ".join(br.problems))
     if not step("assemble", _assemble):
         return res
 
-    # 5. oracle (optional; docker)
     def _oracle():
         if not d.oracle:
-            res.warnings.append("oracle skipped (no runner injected); run `rv oracle` before upload")
+            res.warnings.append("oracle skipped (no runner injected); run `pipeline helix check --oracle` before upload")
             return
         o = d.oracle(Path(res.task_dir))
         if not o.get("ok"):
@@ -198,20 +233,20 @@ def run(pr: str, *, workdir, driver: Optional[Driver] = None, profile=None,
     if not step("oracle", _oracle):
         return res
 
-    # 6. QC (pre-media: media not captured yet, so require_media=False here)
     def _qc():
         rep = d.qc(Path(res.task_dir), require_media=False, run_probe=d.run_probe,
-                   run_oracle=False, runner=d.qc_runner, profile=profile)
-        res.meta["qc"] = {"ready": rep.get("ready"), "server_only": rep.get("server_only")}
+                   run_oracle=False, runner=d.qc_runner, profile=profile,
+                   out_dir=task_work_dir(task_name(Path(res.task_dir))) / "checks")
+        res.meta["qc"] = {"ready": rep.get("ready"), "server_only": rep.get("server_only"),
+                          "human_pending": rep.get("human_pending")}
         if rep.get("rv_check", {}).get("ran") and not rep.get("ready"):
-            raise RuntimeError("QC not clean (see rv check / grading-ID linter)")
+            raise RuntimeError("QC not clean (see rv check / grading-ID linter): " + ", ".join(rep.get("blocking") or []))
     if not step("qc", _qc):
         return res
 
-    # 7. draft (facts always; labelled AI drafts to dev/ when an agent is injected)
     def _draft():
         d.draft_instruction(Path(res.task_dir), agent=d.agent, profile=profile)
-        d.draft_reasoning(Path(res.task_dir), agent=d.agent)
+        d.draft_reasoning(Path(res.task_dir), agent=d.agent, profile=profile)
         try:
             dedup.record_pr(pr, task=Path(res.task_dir).name, path=d.ledger_path)
         except Exception as e:  # noqa: BLE001 - ledger is advisory; don't fail the build on it
@@ -225,81 +260,47 @@ def run(pr: str, *, workdir, driver: Optional[Driver] = None, profile=None,
 
 
 def _resume(res: RunResult, d: Driver, profile) -> RunResult:
-    """After the human captures media: re-run QC with media and advance to the next human hold."""
+    """After the person accepted a capture: re-run QC with media and advance to the next human hold."""
     if not res.task_dir:
         res.problems.append("no task_dir in saved state; cannot resume")
         return res
     rep = d.qc(Path(res.task_dir), require_media=True, run_probe=d.run_probe, run_oracle=False,
                runner=d.qc_runner, profile=profile)
-    res.meta["qc_with_media"] = {"ready": rep.get("ready"),
-                                 "media": rep.get("media"), "server_only": rep.get("server_only")}
+    res.meta["qc_with_media"] = {"ready": rep.get("ready"), "media": rep.get("media"),
+                                 "server_only": rep.get("server_only"), "human_pending": rep.get("human_pending")}
     if not rep.get("ready"):
         res.hold = "media"
-        res.problems = [p for p in (rep.get("media", {}) or {}).get("problems", [])]
+        res.problems = [p for p in (rep.get("media", {}) or {}).get("problems", [])] or \
+            [f"QC not clean: {', '.join(rep.get('blocking') or [])}"]
         _save(res)
         return res
     if "media" not in res.done:
         res.done.append("media")
     res.problems = []
-    res.hold = "instruction"   # next: human rewrites instruction.md (ai_drafts=false), then reasoning, then upload
+    res.hold = "instruction"   # next: the person writes instruction.md (ai_drafts=false), then reasoning, then upload
     _save(res)
     return res
 
 
-def _slug(meta: dict, pr: str) -> str:
+def _slug(pr: str) -> str:
     ident = dedup.pr_identity(pr) or pr
     return ident.replace("/", "__").replace("#", "-")
 
 
 def _format(res: RunResult) -> str:
-    lines = [f"swe build — {res.pr}", f"task_dir: {res.task_dir or '(none)'}", ""]
+    lines = [f"swe build -- {res.pr}", f"task_dir: {res.task_dir or '(none)'}", ""]
     for s in AUTO_STAGES:
-        mark = "✓" if s in res.done else ("✗" if res.problems and s not in res.done else "·")
-        lines.append(f"  [{mark}] {s}")
+        mark = "ok" if s in res.done else ("FAIL" if res.problems and s not in res.done else "..")
+        lines.append(f"  [{mark:>4}] {s}")
     for w in res.warnings:
         lines.append(f"  ! {w}")
     for p in res.problems:
-        lines.append(f"  ✗ {p}")
+        lines.append(f"  x {p}")
     lines.append("")
     if res.hold:
         rest = HUMAN_HOLDS[HUMAN_HOLDS.index(res.hold):] if res.hold in HUMAN_HOLDS else [res.hold]
-        lines.append(f"⏸  HOLD: {res.hold} (human)  — remaining: {', '.join(rest)}")
-        lines.append(f"   resume after media capture:  python -m pipeline_worker.swe.run "
-                     f"--resume --task {res.task_dir}")
+        lines.append(f"HOLD: {res.hold} (person) -- remaining: {', '.join(rest)}")
+        lines.append(f"   after the capture is accepted:  pipeline helix resume {res.task_dir}")
     elif res.problems:
         lines.append("stopped on a problem above; fix and re-run (completed stages are cached).")
     return "\n".join(lines)
-
-
-def _main(argv: list[str]) -> int:
-    import argparse
-    ap = argparse.ArgumentParser(prog="python -m pipeline_worker.swe.run",
-                                 description="End-to-end swe_multimodal task build (to the media hold)")
-    ap.add_argument("pr", nargs="?", help="PR ref or URL (owner/repo#num)")
-    ap.add_argument("--workdir", default="tasks", help="where to create the task folder")
-    ap.add_argument("--task", help="existing task dir (skips download / used with --resume)")
-    ap.add_argument("--resume", action="store_true", help="re-run QC with captured media, advance holds")
-    ap.add_argument("--oracle", action="store_true", help="run the oracle stage (needs docker)")
-    ap.add_argument("--probe", action="store_true", help="run rv probe in QC (slow)")
-    ap.add_argument("--json", action="store_true")
-    args = ap.parse_args(argv)
-    if not args.pr and not (args.resume and args.task):
-        ap.error("give a PR ref, or --resume --task <dir>")
-    try:
-        from ..platforms import load_profile
-        profile = load_profile("helix-swe-multimodal")
-    except Exception:
-        profile = None
-    from . import runner as swe_runner
-    driver = Driver(run_probe=args.probe, make_test_runner=swe_runner.make_test_runner)
-    if args.oracle:
-        driver.oracle = swe_runner.rv_oracle
-    res = run(args.pr or "", workdir=args.workdir, driver=driver, profile=profile,
-              task_dir=Path(args.task) if args.task else None, resume=args.resume)
-    print(res.to_json() if args.json else _format(res))
-    return 0 if res.ok else 1
-
-
-if __name__ == "__main__":
-    import sys
-    raise SystemExit(_main(sys.argv[1:]))
