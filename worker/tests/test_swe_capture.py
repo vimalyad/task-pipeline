@@ -105,6 +105,7 @@ def test_accept_needs_a_note_then_files_the_media_outside_provenance(tmp_path, m
         cap.accept(t, "ok", PROFILE, task="demo-cap")
     rec = cap.accept(t, "the command bar text is unreadable on the light theme", PROFILE, task="demo-cap")
     assert (t / "environment" / "media" / "bug.png").read_bytes() == PNG
+    assert not (t / "environment" / "media" / ".template-placeholder").exists()
     assert 'media_types = ["image"]' in (t / "task.toml").read_text()
     prov = json.loads((task_work_dir("demo-cap") / "capture.json").read_text())
     assert prov["review"]["status"] == "accepted" and prov == rec

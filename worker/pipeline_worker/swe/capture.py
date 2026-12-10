@@ -200,6 +200,8 @@ def accept(task_dir: Path, note: str, profile=None, *, task: str | None = None, 
         raise CaptureError("media rejected: " + "; ".join(problems))
     for f in existing:
         f.unlink()
+    for name in swe_media.PLACEHOLDERS:  # the template's empty marker counts as an empty media file once media exists
+        (media_dir / name).unlink(missing_ok=True)
     for f in files:
         shutil.copy2(f, media_dir / f.name)
     kinds = sorted({swe_media.media_type(f.name) for f in files})

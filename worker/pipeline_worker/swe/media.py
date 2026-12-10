@@ -110,6 +110,9 @@ def media_problems(task_dir: str | Path, profile=None) -> list[str]:
     if not files:
         return ["Media present: no files in environment/media (swe_multimodal needs essential media)"]
     problems = file_problems(files, profile)
+    for name in sorted(PLACEHOLDERS):
+        if (task_dir / "environment" / "media" / name).exists():
+            problems.append(f"Media limits: remove the template's empty {name} now that the media is in")
     instruction = task_dir / "instruction.md"
     text = instruction.read_text(errors="replace") if instruction.is_file() else ""
     text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
