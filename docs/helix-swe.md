@@ -39,9 +39,31 @@ always become desk items.
 | `pipeline helix prescreen <dir> [--smoke]` | Harbor on Daytona with Bedrock models only (see below). |
 | `pipeline helix study <dir>` | The study pack in `~/helix-work/<task>/study/`. |
 | `pipeline helix desk <dir>` | What is left for the person, with evidence, in `desk.md`. |
+| `pipeline helix feedback --task <label> [--checks <file>] [--feedback <file>]` | Normalize saved results to human-only desk items on stdout, entirely offline. |
 | `pipeline helix ideas` | Ranks cached seeded ideas from the data dir. |
 | `pipeline helix status` | Read-only `helix status`, account IDs masked. |
 | `pipeline helix claim|upload|submit <ref> [--approved]` | Desk items unless a person approves that exact call; claim and submit stay desk items. |
+
+### Offline feedback intake
+
+Pass at least one file. `--checks` accepts schema-1 `stage: "all"` check data, either as a bare object or in a
+successful JSON envelope. It reads only the last run, which must be finished and non-empty. Failed, blocked and
+errored checks become review items; passed and skipped checks do not. `--feedback` accepts a JSON array of
+`{"source": "reviewer", "text": "Explain the empty state", "who_can_act": "human"}` objects. A known input route is
+required, but all output is human-only regardless of that input route. Select files for the same task and reuse the
+same unique local label for that task; intake does not contact the platform to confirm their association.
+
+The JSON report includes `desk_source` and normalized `DeskItem` objects. Like the Desk interface, the stable key is
+`(desk_source, kind, file_or_field)`. Check identity is based on stage, group and check name, not run IDs, diagnostics
+or status. Repeated checks with the same status combine distinct diagnostics; conflicting statuses are an input
+error. Feedback identity is based on source and text, with outer whitespace and line endings normalized. Edited
+feedback has a new identity. Check and feedback keys are separate: don't supply the same checks a second time as
+review points. Each report is a snapshot, not a queue; missing items are not automatically resolved.
+
+Exit 0 means a report was generated, not that checks passed. Invalid or unsupported input returns exit 2 with a
+file or field error on stderr and no report, even if the other input was valid. No Desk storage, task changes,
+platform calls or rework are performed. Reports can include the input's diagnostic and review text verbatim; keep
+saved inputs and reports private and outside the public checkout.
 
 ## Capture recipes
 
