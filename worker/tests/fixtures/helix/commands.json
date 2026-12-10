@@ -1,0 +1,73 @@
+{
+ "_note": "The helix argv each connector method sends (after the binary; every call ends with --output json). <...> are placeholders. The real CLI needs `task checks list`; a bare `task checks` is not a command.",
+ "status": [
+  "status"
+ ],
+ "task_status": [
+  "task",
+  "status"
+ ],
+ "list_tasks": [
+  "task",
+  "list",
+  "--pipeline",
+  "swe_multimodal"
+ ],
+ "checks": [
+  "task",
+  "checks",
+  "list",
+  "<task_ref>",
+  "--stage",
+  "all"
+ ],
+ "feedback": [
+  "task",
+  "checks",
+  "list",
+  "<task_ref>",
+  "--stage",
+  "all"
+ ],
+ "eval_results": [
+  "task",
+  "checks",
+  "list",
+  "<task_ref>",
+  "--stage",
+  "rollouts"
+ ],
+ "download": [
+  "task",
+  "download",
+  "<task_ref>",
+  "--directory",
+  "<dest>"
+ ],
+ "references": [
+  "task",
+  "references",
+  "download",
+  "<task_ref>",
+  "--destination",
+  "<dest>"
+ ],
+ "upload": [
+  "task",
+  "upload"
+ ],
+ "run_eval": [
+  "task",
+  "run"
+ ],
+ "author": [
+  "task",
+  "author",
+  "<task_dir>",
+  "--harness",
+  "claude",
+  "--new",
+  "--prompt",
+  "<prompt>"
+ ]
+}

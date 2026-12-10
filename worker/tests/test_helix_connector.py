@@ -180,3 +180,21 @@ def test_default_log_lives_in_the_swe_data_dir(tmp_path, monkeypatch):
     c = HelixConnector(binary="/bin/helix", runner=FakeCLI({"status": "status.json"}))
     c.status()
     assert (tmp_path / "d" / "connector-calls.jsonl").is_file()
+
+
+def test_every_method_sends_the_recorded_command_shape(tmp_path):
+    """fixtures/helix/commands.json pins the argv per method; update it together with the connector."""
+    shapes = json.loads((FIX / "commands.json").read_text())
+    c, cli = connector(tmp_path)
+    task = tmp_path / "task"
+    task.mkdir()
+    fill = {"<task_ref>": "demo-task", "<dest>": str(tmp_path / "dl"), "<task_dir>": str(task), "<prompt>": "p"}
+    c.status(); c.status(task); c.list_tasks(); c.checks("demo-task"); c.feedback("demo-task")
+    c.eval_results("demo-task"); c.download("demo-task", tmp_path / "dl"); c.references("demo-task", tmp_path / "dl")
+    c.upload(task); c.run_eval(task, "local"); c.author(task, "p")
+    sent = [argv[1:-2] for argv, _ in cli.calls]
+    want = [[fill.get(a, a) for a in shapes[k]] for k in ("status", "task_status", "list_tasks", "checks", "feedback",
+                                                          "eval_results", "download", "references", "upload",
+                                                          "run_eval", "author")]
+    assert sent == want
+    assert all(argv[-2:] == ["--output", "json"] for argv, _ in cli.calls)
