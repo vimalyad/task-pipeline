@@ -1,0 +1,46 @@
+{
+ "ok": true,
+ "code": "OK",
+ "message": "synthetic status",
+ "data": {
+  "account": {
+   "email": "<redacted>",
+   "user_id": "<redacted>",
+   "user_label": null
+  },
+  "claude_code_token_saved": false,
+  "compatibility": {
+   "cli_version": "0.0.0",
+   "required_minimum_cli_version": null,
+   "update_state": "none",
+   "verdict": "supported"
+  },
+  "configured": true,
+  "conflict_folders": [],
+  "credential_store": "available",
+  "credential_valid": true,
+  "installation": {
+   "credential_generation": 1,
+   "installation_id": "<redacted>",
+   "key_version": 1,
+   "label": "workstation",
+   "last_renewed_at": "2000-01-01T00:00:00Z",
+   "revision": 1,
+   "state": "active",
+   "update_state": "none"
+  },
+  "installation_key_valid": true,
+  "legacy_not_imported": 0,
+  "pairing": "paired",
+  "pairing_required": null,
+  "pairing_session": null,
+  "profile": "production",
+  "root": "/home/user/tasks",
+  "state": "healthy",
+  "state_schema_version": 1,
+  "tasks": 1,
+  "unconfirmed_uploads": 0,
+  "unfinished_creations": [],
+  "unresolved_conflicts": 0
+ }
+}
