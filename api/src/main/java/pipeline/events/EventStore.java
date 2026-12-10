@@ -307,11 +307,14 @@ public class EventStore {
             // ---------------------------------------------------------- controls phase: Micro1 lifecycle, overrides, edits
             case "micro1.submitted" -> jdbc.update("""
                     insert into micro1_submissions(family_id, attempt, realm_task_id, realm_url, version, package_path, package_sha256,
-                      submitted_at, outcome, results, note, created_at, updated_at)
-                    values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?) on conflict (family_id, attempt) do nothing""",
+                      submitted_at, outcome, results, note, created_at, updated_at, platform, external_id)
+                    values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, coalesce(?, 'realm'), coalesce(?, ?)) on conflict (family_id, attempt) do nothing""",
                     fam, intOrNull(p.get("attempt")), p.get("realm_task_id"), p.get("realm_url"), intOrNull(p.get("version")),
                     p.get("package_path"), p.get("package_sha256"), p.get("submitted_at") == null ? t : ts(p.get("submitted_at")),
-                    p.get("outcome"), json(p.get("results") == null ? Map.of() : p.get("results")), p.get("note"), t, t);
+                    p.get("outcome"), json(p.get("results") == null ? Map.of() : p.get("results")), p.get("note"), t, t,
+                    p.get("platform") == null ? null : str(p.get("platform")),
+                    p.get("external_id") == null ? null : str(p.get("external_id")),
+                    p.get("realm_task_id") == null ? null : str(p.get("realm_task_id")));
             case "micro1.results" -> jdbc.update("update micro1_submissions set results=?::jsonb, note=coalesce(?, note), updated_at=? where family_id=? and attempt=?",
                     json(p.get("results") == null ? Map.of() : p.get("results")), p.get("note"), t, fam, intOrNull(p.get("attempt")));
             case "micro1.outcome" -> jdbc.update("update micro1_submissions set outcome=?, updated_at=? where family_id=? and attempt=?",
