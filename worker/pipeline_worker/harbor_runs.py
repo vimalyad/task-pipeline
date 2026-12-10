@@ -24,6 +24,10 @@ Wave 1:
   "agent-timeout (scored fail): ", never replaced, as Micro1 counts it. Oracle timeouts, agent SETUP timeouts
   (AgentSetupTimeoutError), timeouts with a provider error in the log, usage limits/blocks and every other exception stay
   errors (replaced) or unscored exactly as before. run_stage reports agent_timeouts (already included in fails).
+- Gateway guard: Harbor runs measure specific models, so they never go through the model gateway. _harbor_env() passes the
+  worker's environment through gateway.scrub() and refuses to start a job if anything of the gateway survives.
+- Optional Bedrock route for Haiku and Opus ([harbor] claude_ladder_provider = "bedrock", off by default): the same models on
+  Amazon Bedrock instead of the subscription, so they do not wait for the subscription's usage limit.
 """
 import asyncio
 import hashlib
@@ -38,9 +42,9 @@ from pathlib import Path
 import httpx
 from temporalio.exceptions import ApplicationError
 
-from .config import HARBOR, JOBS, RUN, SECRETS, STORE, dryrun_cfg, settings
+from .config import HARBOR, HOME, JOBS, RUN, SECRETS, STORE, _load_env_file, dryrun_cfg, settings
 from .events import emit
-from . import db, proc
+from . import db, gateway, proc
 from .agents import CLAUDE_RATE_RE, LIMIT_RE, RESET_RE, parse_reset
 
 MODELS = {
@@ -95,12 +99,63 @@ def _is_nosnap_job(job: str) -> bool:
     return job.endswith(NOSNAP_SUFFIX) or (JOBS / job / ".nosnap").exists()
 
 
-def _harbor_env() -> dict:
+# Optional: the Haiku and Opus ladder trials on Amazon Bedrock instead of the subscription ([harbor]
+# claude_ladder_provider = "bedrock", off by default). Same models, a real provider; Harbor's claude-code agent reads
+# AWS_BEARER_TOKEN_BEDROCK and AWS_REGION. The credentials come from the env file at run time, never from the repo.
+BEDROCK_ENV_FILE = HOME / ".config" / "publisher" / "bedrock.env"
+BEDROCK_VARS = ("AWS_BEARER_TOKEN_BEDROCK", "AWS_REGION")
+BEDROCK_MODELS = {"haiku": "global.anthropic.claude-haiku-5-5", "opus": "global.anthropic.claude-opus-5-5"}
+BEDROCK_MARK = ".bedrock"
+
+
+def claude_ladder_provider() -> str:
+    """[harbor] claude_ladder_provider, re-read on every use: "subscription" (default) or "bedrock"."""
+    v = str(_hcfg().get("claude_ladder_provider", "subscription")).strip().lower()
+    return "bedrock" if v == "bedrock" else "subscription"
+
+
+def on_bedrock(key: str) -> bool:
+    return key in ("haiku", "opus") and claude_ladder_provider() == "bedrock"
+
+
+def bedrock_env() -> dict:
+    """AWS_BEARER_TOKEN_BEDROCK and AWS_REGION from [harbor] bedrock_env_file (default ~/.config/publisher/bedrock.env)."""
+    f = str(_hcfg().get("bedrock_env_file") or "").strip()
+    vals = _load_env_file(Path(os.path.expanduser(f)) if f else BEDROCK_ENV_FILE)
+    missing = [k for k in BEDROCK_VARS if not vals.get(k)]
+    if missing:
+        raise ApplicationError(f"[harbor] claude_ladder_provider is bedrock but {', '.join(missing)} is not set in the Bedrock "
+                               f"env file", type="BedrockConfig", non_retryable=True)
+    return {k: vals[k] for k in BEDROCK_VARS}
+
+
+def ladder_model(key: str, bedrock: bool = False) -> str | None:
+    """The Harbor -m value: the subscription model, or bedrock/<id> ([harbor] bedrock_models overrides the ids)."""
+    model = MODELS[key][1]
+    if bedrock and key in ("haiku", "opus"):
+        ids = {**BEDROCK_MODELS, **{k: str(v) for k, v in (_hcfg().get("bedrock_models") or {}).items() if v}}
+        return f"bedrock/{ids[key]}"
+    return model
+
+
+def _harbor_env(bedrock: bool = False) -> dict:
+    """The environment of a Harbor run. Model trials must be served by the provider under test, so nothing that could send
+    them through the gateway survives (gateway.scrub: GATEWAY_*, ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN and any value that
+    carries the gateway's token or host), whatever the worker's own environment holds."""
     env = dict(os.environ)
     env["PATH"] = "/home/coder/.local/bin:" + env.get("PATH", "")
     for k in ("DAYTONA_API_KEY", "OPENAI_BASE_URL", "OPENAI_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"):
         if SECRETS.get(k):
             env[k] = SECRETS[k]
+    if bedrock:
+        env.pop("CLAUDE_CODE_OAUTH_TOKEN", None)   # Bedrock trials must not fall back to the subscription
+        env.update(bedrock_env())
+    else:
+        for k in BEDROCK_VARS:
+            env.pop(k, None)
+    env = gateway.scrub(env)
+    if gateway.leaks(env):   # scrub() is the only way in; this cannot happen, and if it ever did, no trial starts
+        raise ApplicationError("Harbor environment still names the gateway", type="GatewayLeak", non_retryable=True)
     return env
 
 
@@ -115,8 +170,10 @@ def ladder_effort(key: str) -> str | None:
     return v if v in allowed else None
 
 
-def _cmd(task_path: str, job: str, key: str, attempts: int, conc: int, snapshot: bool = True, effort: str | None = None) -> list[str]:
-    agent, model, _ = MODELS[key]
+def _cmd(task_path: str, job: str, key: str, attempts: int, conc: int, snapshot: bool = True, effort: str | None = None,
+         bedrock: bool = False) -> list[str]:
+    agent = MODELS[key][0]
+    model = ladder_model(key, bedrock)
     c = [str(HARBOR), "run", "-p", task_path, "-a", agent]
     if model:
         c += ["-m", model]
@@ -129,6 +186,9 @@ def _cmd(task_path: str, job: str, key: str, attempts: int, conc: int, snapshot:
             c += ["--allow-environment-host", h]
         for h in _hcfg().get("agent_hosts", AGENT_HOSTS):
             c += ["--allow-agent-host", h]
+        if bedrock:
+            # the Bedrock runtime endpoint of the configured region (derived at run time, never written in the repo)
+            c += ["--allow-agent-host", f"bedrock-runtime.{bedrock_env()['AWS_REGION']}.amazonaws.com"]
     return c
 
 
@@ -142,13 +202,14 @@ def classify_trial(tdir: Path, key: str, margin_min: int = 5) -> dict:
         p = tdir / "agent" / name
         if p.exists():
             log = p.read_text(errors="replace")[-40000:]
+    subscription = key in ("haiku", "opus") and not (tdir.parent / BEDROCK_MARK).exists()   # Bedrock: no subscription limit
     if key in ("haiku", "opus") and log:
         if BLOCK_RE.search(log):
             r["blocked"] = True
-        if LIMIT_RE.search(log):
+        if subscription and LIMIT_RE.search(log):
             r["limit_reset"] = parse_reset(log, margin_min=margin_min)
             r["limit_text"] = (LIMIT_RE.search(log).group(0) + " " + (RESET_RE.search(log).group(0) if RESET_RE.search(log) else ""))[:300]
-    if key in ("haiku", "opus") and not r["limit_reset"]:
+    if subscription and not r["limit_reset"]:
         # limitfb (Nov 29): Harbor's ApiRateLimitError (Claude 429 / usage limit) is a usage limit, not an infrastructure
         # error: the stage waits for the reset instead of burning replacement rounds and ending inconclusive
         etxt = exc.read_text(errors="replace")[-4000:] if exc.exists() else ""
@@ -364,7 +425,7 @@ def archive_job(job: str) -> dict:
 # ------------------------------------------------------------------------------------------ one Harbor job
 async def _run_job(task_path: str, job: str, key: str, attempts: int, stop_above: int | None, family_id: str,
                    mock_plan: list | None = None, poll_s: float = 30.0, max_s: float | None = None,
-                   snapshot: bool = True, effort: str | None = None) -> list[dict]:
+                   snapshot: bool = True, effort: str | None = None, bedrock: bool = False) -> list[dict]:
     """Run one Harbor job to completion, stopping early once passes exceed stop_above. The process group and the job's
     sandboxes are always cleaned up in the finally (normal exit, early stop, cancellation or timeout)."""
     (JOBS / job).mkdir(parents=True, exist_ok=True)
@@ -376,9 +437,12 @@ async def _run_job(task_path: str, job: str, key: str, attempts: int, stop_above
         cmd = mock.harbor_cmd(job, mock_plan, family_id)
     else:
         (JOBS / job / ".daytona").write_text("")
-        cmd = _cmd(task_path, job, key, attempts, attempts, snapshot, effort)
+        if bedrock:
+            (JOBS / job / BEDROCK_MARK).write_text("")
+        cmd = _cmd(task_path, job, key, attempts, attempts, snapshot, effort, bedrock)
     log = open(JOBS.parent / "logs" / f"{job}.out", "ab")
-    p = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, env=_harbor_env(), start_new_session=True)
+    p = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, env=_harbor_env(bedrock and mock_plan is None),
+                         start_new_session=True)
     proc.register(p.pid, "harbor", family_id, job, cmd)
     stopped = False
     timed_out = False
@@ -472,7 +536,8 @@ async def run_stage(inp: dict) -> dict:
     if dr is not None and key == "oracle" and label == "clean" and (dr.get("script") or {}).get("clean_oracle") == "real":
         dr = None   # the dry run's one optional real Daytona oracle, on the stripped clean package (no model, minutes of Daytona)
     from . import instruction, claude_limit
-    claude_model = key in ("haiku", "opus")
+    bedrock = on_bedrock(key) and dr is None
+    claude_model = key in ("haiku", "opus") and not bedrock   # the subscription's Claude-limit rules apply
     lscope = claude_limit.scope_for(family_id)
     effort = ladder_effort(key)
     if claude_model and claude_limit.is_limited(lscope):
@@ -511,7 +576,8 @@ async def run_stage(inp: dict) -> dict:
             from . import mock
             plan = mock.harbor_plan(family_id, version, key, label, n, dr, passes_so_far, snapshot=snapshot)
         try:
-            return await _run_job(task_path, job, key, n, lim, family_id, plan, poll_s, max_s, snapshot=snapshot, effort=effort)
+            return await _run_job(task_path, job, key, n, lim, family_id, plan, poll_s, max_s, snapshot=snapshot, effort=effort,
+                                  bedrock=bedrock)
         finally:
             if rid:
                 db.settle(rid, sum(t.get("cost_usd") or 0 for t in scan_job(job, key)), family_id, f"eval:{key}")
@@ -563,7 +629,8 @@ async def run_stage(inp: dict) -> dict:
         emit("job.archived", family_id, version, job=job, **arch)
         for t in trials:
             if t["cost_usd"]:
-                emit("cost.recorded", family_id, version, provider="betterrate" if billed else "claude-subscription",
+                emit("cost.recorded", family_id, version,
+                     provider="betterrate" if billed else ("bedrock" if bedrock else "claude-subscription"),
                      model=MODELS[key][1] or "oracle", kind=f"eval:{key}", usd=t["cost_usd"], tokens_in=0, tokens_out=0, billed=billed)
         if stop_above is not None and sum(1 for t in all_trials if t["reward"] == 1) > int(stop_above):
             break
@@ -606,6 +673,7 @@ async def run_stage(inp: dict) -> dict:
         "trials": all_trials,
         "label": label,
         "effort": effort or "default",
+        **({"provider": "bedrock"} if bedrock else {}),
     }
     out["short"] = not out["early_stopped"] and out["decided"] < attempts
     if claude_model and out["short"]:
