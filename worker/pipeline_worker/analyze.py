@@ -1,4 +1,5 @@
-"""Turns every finished trial into a finding with a cheap model on BetterRate (stage "analyze": engine api by default).
+"""Turns every finished trial into a finding with one model call (stage "analyze": engine api): on BetterRate, or through
+the gateway with the `anthropic` SDK when the stage's provider is "gateway".
 
 G08: best-effort and non-blocking. The HTTP call runs in a thread, the activity heartbeats after each trial, and each
 finding has a deterministic id (job, trial, kind), so a retried activity never duplicates findings. The workflow ignores
@@ -11,9 +12,9 @@ import uuid
 
 import httpx
 
-from .config import JOBS, SECRETS, dryrun_cfg, settings, stage_cfg
+from .config import JOBS, SECRETS, dryrun_cfg, is_gateway, settings, stage_cfg
 from .events import emit
-from . import db, proc
+from . import db, gateway, proc
 
 CATEGORIES = ["solved", "wrong-approach", "edge-case-slip", "never-ran-own-code", "timeout", "crash",
               "provider-block", "usage-limit", "agent-timeout (scored fail)", "infrastructure-error", "verifier-suspect", "leak-suspect", "other"]
@@ -40,6 +41,19 @@ def _log_tail(job: str, trial: str) -> str:
         if p.exists():
             return p.read_text(errors="replace")[-9000:]
     return ""
+
+
+def _ask_gateway(prompt: str, family_id: str, version: int, model: str, effort) -> dict | None:
+    """One SDK call through the gateway (not BetterRate spend: no reservation; the cost is a list-price estimate)."""
+    try:
+        r = gateway.complete(prompt, model=model, effort=effort or "low", timeout_s=90)
+    except gateway.CallFailed:
+        return None
+    emit("cost.recorded", family_id, version, provider="gateway", model=model, kind="analyzer",
+         usd=round(gateway.cost_usd(model, r.tokens_in, r.tokens_out), 6), tokens_in=r.tokens_in, tokens_out=r.tokens_out,
+         billed=False)
+    from .qc import extract_report
+    return extract_report(r.text, key="category")
 
 
 def _ask(prompt: str, family_id: str, version: int, model: str, ctx: dict | None) -> dict | None:
@@ -101,11 +115,16 @@ async def analyze_stage(inp: dict) -> dict:
         else:
             prompt = PROMPT.format(cats=CATEGORIES, model=model, reward=t["reward"], status=t["status"], gates=t.get("gates"),
                                    error=t.get("error"), log=_log_tail(str(t.get("job")), t["trial"]))
-            res = await asyncio.to_thread(_ask, prompt, family_id, version, cfg.get("model") or "gpt-5.4-mini", ctx) \
-                  or {"category": "unanalysed", "summary": f"{model} attempt reward {t['reward']}"}
+            if is_gateway(cfg.get("provider")):
+                res = await asyncio.to_thread(_ask_gateway, prompt, family_id, version, cfg.get("model") or gateway.DEFAULT_MODEL,
+                                              cfg.get("effort"))
+            else:
+                res = await asyncio.to_thread(_ask, prompt, family_id, version, cfg.get("model") or "gpt-5.4-mini", ctx)
+            res = res or {"category": "unanalysed", "summary": f"{model} attempt reward {t['reward']}"}
         f = {"category": str(res.get("category", "other")), "summary": str(res.get("summary", ""))[:500],
              "evidence": {**evidence, "route": res.get("route"), "what_went_wrong": res.get("what_went_wrong"), "fair": res.get("fair"),
-                          "analyzer_engine": "mock" if mock else cfg.get("engine")}}
+                          "analyzer_engine": "mock" if mock else cfg.get("engine"),
+                          "analyzer_provider": None if mock else (cfg.get("provider") or None)}}
         await asyncio.to_thread(emit, "finding.created", family_id, version, finding_id(t.get("job"), t["trial"]), source="analyzer", **f)
         findings.append(f)
     return {"count": len(findings), "categories": sorted({f["category"] for f in findings})}

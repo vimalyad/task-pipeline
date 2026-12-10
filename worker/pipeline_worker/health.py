@@ -5,7 +5,7 @@ than 30 minutes, stages with no event for more than 60 minutes and no live agent
 key and spend against the cap, and the Claude-limit flag.
 Step 2 (only when something is wrong): Codex (`[health] model`, default gpt-6.1-sol on BetterRate, `--sandbox workspace-write`,
 never --dangerously-bypass-approvals-and-sandbox, prompt on stdin) diagnoses from the check output plus logs and proposes
-actions as JSON. Capped at [health] run_cap_usd ($0.50) per run and day_cap_usd ($8) per UTC day; at the cap the model step
+actions as JSON. With [health] provider = "gateway" the diagnosis is one SDK call through the gateway instead. Capped at [health] run_cap_usd ($0.50) per run and day_cap_usd ($8) per UTC day; at the cap the model step
 is skipped and the problem is a notification.
 Step 3: only actions on the ALLOWLIST run (restart a failed pipeline-* service; retry_stage or release an error/usage_limit
 hold, at most 2 per family per 24 h). Everything else (dropping, editing, settings, budgets, max_active, the global pause,
@@ -362,6 +362,27 @@ def extract_json(text: str) -> dict | None:
     return None
 
 
+def run_gateway(prompt: str, cfg: dict) -> dict:
+    """The diagnosis as one SDK call through the gateway ([health] provider = "gateway"). Same result shape as run_codex."""
+    from . import agents, gateway
+    model = str(cfg.get("model") or gateway.DEFAULT_MODEL)
+    stamp = _now().strftime("%Y%m%dT%H%M%S")
+    adir = STORE / "agents" / "system-health"
+    adir.mkdir(parents=True, exist_ok=True)
+    out = adir / f"health-v0-{stamp}-api-gateway.jsonl"
+    agents.save_prompt(out, prompt, role="health", engine="api", model=model, provider="gateway")
+    try:
+        r = gateway.complete(prompt, model=model, effort="low", timeout_s=300, transcript=out)
+    except gateway.CallFailed as e:
+        return {"ok": False, "result": None, "cost_usd": 0.0, "transcript": str(out), "error": str(e)[:400]}
+    usd = gateway.cost_usd(model, r.tokens_in, r.tokens_out)
+    emit("cost.recorded", None, None, provider="gateway", model=model, kind="agent:health", usd=round(usd, 6),
+         tokens_in=r.tokens_in, tokens_out=r.tokens_out, billed=False)
+    parsed = extract_json(r.text)
+    return {"ok": parsed is not None, "result": parsed, "cost_usd": round(usd, 4), "transcript": str(out),
+            "error": None if parsed else r.text[-400:], "over_run_cap": usd > float(cfg.get("run_cap_usd", 0.5))}
+
+
 def run_codex(prompt: str, cfg: dict, mock: dict | None) -> dict:
     """Returns {ok, result (dict|None), cost_usd, transcript, error}."""
     stamp = _now().strftime("%Y%m%dT%H%M%S")
@@ -528,7 +549,10 @@ def run_once(force: bool = False, script: dict | None = None) -> dict:
             prompt = PROMPT.format(forbidden=FORBIDDEN_HINT, checks=json.dumps({"problems": probs, "checks": checks}, default=str)[:12000],
                                    logs=_logs_for(probs, checks))
             try:
-                r = run_codex(prompt, cfg, sc.get("mock_codex") if dry else None)
+                if not dry and str(cfg.get("provider") or "").strip().lower() == "gateway":
+                    r = run_gateway(prompt, cfg)
+                else:
+                    r = run_codex(prompt, cfg, sc.get("mock_codex") if dry else None)
             except Exception as e:
                 r = {"ok": False, "result": None, "cost_usd": 0.0, "error": f"{type(e).__name__}: {str(e)[:200]}"}
             res["llm"] = {"ran": True, "ok": r.get("ok"), "cost_usd": r.get("cost_usd", 0.0), "transcript": r.get("transcript"),
