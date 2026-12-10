@@ -20,6 +20,10 @@ You upload an approach and its data. The pipeline then designs a benchmark task,
 
 Run `pipeline status` for service health and the URL. Other commands: `pipeline url`, `pipeline password` (prints the dashboard username and password), `pipeline restart`, `pipeline rebuild` (after code changes; refuses while non-dryrun families are active, `--force` overrides), `pipeline logs pipeline-worker`, `pipeline dryrun [scenario ...]` (zero-spend self-test, see "Dry run").
 
+Changes reach the running pipeline only as branch, pull request, merge on GitHub, then `bin/deploy` (`CONTRIBUTING.md`).
+After the blue-green switch-over `/home/coder/pipeline` is a read-only release, `pipeline rebuild` refuses, and
+`bin/deploy deploy` / `bin/deploy rollback` replace it (`docs/DEPLOYMENT.md`).
+
 ## Services (systemd, start on boot, restart on failure)
 `postgresql`, `pipeline-kafka` (single-node KRaft), `pipeline-temporal` (dev server, SQLite file), `pipeline-api` (Spring Boot: API, Java workflows, Kafka consumer, serves the dashboard), `pipeline-worker` (Python: agents, Daytona runs, validation, findings), `pipeline-instruction-drafter` (AI pre-screen drafts of instruction.md, see below), `pipeline-mcp` (MCP server, see below), `pipeline-proxy` (Caddy: `/mcp*` to MCP, the rest to the API), `pipeline-tunnel` (cloudflared, to the proxy), `pipeline-health.timer`, `pipeline-lessons.timer` (lessons tick, see "Lessons loop")
 (the health agent, see "Claude-limit mode, ... health agent").
