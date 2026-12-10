@@ -15,6 +15,7 @@ from .config import AGENT_GUIDE, JOBS, REFLIB, TEMPLATE_TASK, family_dir, versio
 from .events import emit
 from . import agents, analyze, db, harbor_runs, instruction, lessons, packaging, proc, qc, research, validation
 from . import rvbuild, rvprompts
+from .swe import activity as swe_activity
 from .config import dryrun_cfg
 
 LIBRARY = f"""Reference library (read only, mounted in your sandbox): {REFLIB}. Start with {REFLIB}/INDEX.md: it lists every
@@ -624,4 +625,5 @@ async def budget_state(inp: dict) -> dict:
 # QcReview lives in qc.py (also runnable standalone: python -m pipeline_worker.qc <task_dir> <out.json>).
 # ScoutResearch lives in research.py (research intake; called by the Java ResearchScoutWorkflow).
 ALL = [emit_activity, design_task, build_version, validate_version, run_stage, analyze_stage, cleanup_snapshots, cleanup_family,
-       prepare_instruction, apply_instruction, package_clean, budget_state, qc.qc_review, research.scout_research]
+       prepare_instruction, apply_instruction, package_clean, budget_state, qc.qc_review, research.scout_research,
+       swe_activity.swe_build]

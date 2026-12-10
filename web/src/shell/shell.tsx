@@ -1,7 +1,7 @@
 import { lazy, ReactNode, Suspense, useEffect, useState } from "react";
 import { Link, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { Command } from "cmdk";
-import { FileText, FolderOpen, GanttChart, GraduationCap, LayoutList, ListOrdered, Menu, Pause, Play, Receipt, Search, Settings, StickyNote, Telescope } from "lucide-react";
+import { Boxes, FileText, FolderOpen, GanttChart, GraduationCap, LayoutList, ListOrdered, Menu, Pause, Play, Receipt, Search, Settings, StickyNote, Telescope } from "lucide-react";
 import { api, familyLink, fmtTime, relTime, Row, toMs, usd } from "@/lib/api";
 import { holdsOf, isDryRun, statusLabel } from "@/lib/glossary";
 import { useNow, useStreamState } from "@/lib/live";
@@ -18,6 +18,7 @@ const Family = lazy(() => import("@/pages/family"));
 const Tasks = lazy(() => import("@/pages/tasks"));
 const Queue = lazy(() => import("@/pages/queue"));
 const Research = lazy(() => import("@/pages/research"));
+const Swe = lazy(() => import("@/pages/swe"));
 const Notes = lazy(() => import("@/pages/notes"));
 const Costs = lazy(() => import("@/pages/costs"));
 const Files = lazy(() => import("@/pages/files"));
@@ -30,6 +31,7 @@ const NAV: { to: string; label: string; icon: typeof LayoutList }[] = [
   { to: "/publish", label: "Publish", icon: FileText },
   { to: "/queue", label: "Up next", icon: ListOrdered },
   { to: "/research", label: "Research", icon: Telescope },
+  { to: "/swe", label: "SWE builds", icon: Boxes },
   { to: "/findings", label: "Notes", icon: StickyNote },
   { to: "/lessons", label: "Lessons", icon: GraduationCap },
   { to: "/costs", label: "Costs", icon: Receipt },
@@ -375,6 +377,7 @@ export function Shell() {
             <Route path="/queue" element={<Queue />} />
             <Route path="/research" element={<Research />} />
             <Route path="/research/:id" element={<Research />} />
+            <Route path="/swe" element={<Swe />} />
             <Route path="/findings" element={<Notes />} />
             <Route path="/lessons" element={<Lessons />} />
             <Route path="/costs" element={<Costs />} />

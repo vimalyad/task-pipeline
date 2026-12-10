@@ -30,6 +30,7 @@ export const keys = {
   queueAll: ["queue"] as const,
   research: ["research"] as const,
   researchOne: (id: string) => ["research", id] as const,
+  swe: ["swe"] as const,
   findings: ["findings"] as const,
   costs: ["costs"] as const,
   files: (path: string) => ["files", path] as const,
@@ -91,6 +92,8 @@ export const useQueue = (all: boolean) =>
     refetchInterval: laterIfMissing(60_000),
   });
 export const useResearch = () => useQuery({ queryKey: keys.research, queryFn: () => api.get("/api/research") as Promise<Row>, staleTime: 15_000 });
+export const useSweRuns = (poll: number | false = 20_000) =>
+  useQuery({ queryKey: keys.swe, queryFn: () => api.get("/api/swe/runs") as Promise<Row[]>, staleTime: 10_000, refetchInterval: laterIfMissing(poll) });
 export const useResearchOne = (id: string) =>
   useQuery({ queryKey: keys.researchOne(id), queryFn: () => api.get(`/api/research/${enc(id)}`) as Promise<Row>, staleTime: 10_000, refetchInterval: 60_000 });
 export const useFindings = () => useQuery({ queryKey: keys.findings, queryFn: () => api.get("/api/findings?limit=2000") as Promise<Row[]>, staleTime: 60_000 });
