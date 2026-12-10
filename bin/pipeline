@@ -1,5 +1,5 @@
 #!/bin/bash
-# Operator helper for the task pipeline. Usage: pipeline status|url|password|mcp-token|mcp-url|quiet|restart [--force]|rebuild [--force]|qc <task_dir> [out.json]|logs <service>|dryrun|health [--force]|replay|lessons <cmd>
+# Operator helper for the task pipeline. Usage: pipeline status|url|password|mcp-token|mcp-url|quiet|restart [--force]|rebuild [--force]|qc <task_dir> [out.json]|logs <service>|dryrun|health [--force]|replay|lessons <cmd>|helix <cmd>
 set -e
 P=/home/coder/pipeline
 T=/opt/pipeline-tools
@@ -73,5 +73,12 @@ case "${1:-status}" in
     shift
     cd $P/worker && exec .venv/bin/python -m pipeline_worker.lessons "$@"
     ;;
-  *) echo "usage: pipeline status|url|password|mcp-token|mcp-url|quiet|restart [--force]|rebuild [--force]|qc <task_dir> [out.json]|logs <service> [lines]|dryrun [scenario...]|health|replay|lessons <cmd>"; exit 1 ;;
+  helix)
+    # Helix SWE Multimodal toolkit (assist mode, run by hand): pipeline helix ideas|build|check|capture|prescreen|study|desk|...
+    # Runs the code next to this script with the worker's venv, so a worktree copy runs its own code.
+    shift
+    R=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+    PYTHONPATH="$R/worker" exec $P/worker/.venv/bin/python -m pipeline_worker.helix_cli "$@"
+    ;;
+  *) echo "usage: pipeline status|url|password|mcp-token|mcp-url|quiet|restart [--force]|rebuild [--force]|qc <task_dir> [out.json]|logs <service> [lines]|dryrun [scenario...]|health|replay|lessons <cmd>|helix <cmd>"; exit 1 ;;
 esac
