@@ -130,6 +130,22 @@ def validate(data: dict, folder: str) -> list[str]:
         out.append("[checks] rv_realm must be a non-empty string")
     if not isinstance(c.get("blocking_probes", []), list) or not all(isinstance(x, str) for x in c.get("blocking_probes", [])):
         out.append("[checks] blocking_probes must be a list of strings")
+    waivers = c.get("waivers", [])
+    if not isinstance(waivers, list):
+        out.append("[[checks.waivers]] must be a list of tables")
+        waivers = []
+    seen_waivers = set()
+    for i, w in enumerate(waivers):
+        if not isinstance(w, dict) or not isinstance(w.get("check"), str) or not w.get("check") \
+                or not isinstance(w.get("reason"), str) or not w.get("reason").strip():
+            out.append(f"[[checks.waivers]] #{i + 1} needs a check id and a reason")
+        elif w["check"] in seen_waivers:
+            out.append(f"[[checks.waivers]] {w['check']} is waived twice")
+        else:
+            seen_waivers.add(w["check"])
+    ph = c.get("pending_human", {})
+    if not isinstance(ph, dict) or not all(isinstance(v, str) and v for v in ph.values()):
+        out.append("[checks.pending_human] must map check ids to the person's part")
 
     ev = data.get("evaluate") or {}
     models = ev.get("models") or {}
@@ -176,6 +192,26 @@ def validate(data: dict, folder: str) -> list[str]:
                 out.append(f"{where} run_if: {e}")
         if isinstance(n, str):
             names.append(n)
+
+    ps = data.get("prescreen")
+    if ps is not None:
+        if not isinstance(ps, dict):
+            out.append("[prescreen] must be a table")
+        else:
+            for k, v in (ps.get("models") or {}).items():
+                if k not in models:
+                    out.append(f"[prescreen.models] {k!r} is not in [evaluate.models]")
+                if not isinstance(v, str) or "/" not in v:
+                    out.append(f"[prescreen.models] {k} must be a provider/model string")
+            b = ps.get("budget_usd")
+            if b is not None and (isinstance(b, bool) or not isinstance(b, (int, float)) or b <= 0):
+                out.append("[prescreen] budget_usd must be a positive number")
+            cap = ps.get("agent_timeout_cap_sec")
+            if cap is not None and (isinstance(cap, bool) or not isinstance(cap, (int, float)) or not 0 < cap <= 7200):
+                out.append("[prescreen] agent_timeout_cap_sec must be between 1 and 7200")
+            for k in (ps.get("skip") or {}):
+                if k not in models:
+                    out.append(f"[prescreen.skip] {k!r} is not in [evaluate.models]")
 
     d = data.get("decide") or {}
     tiers = d.get("tiers")
