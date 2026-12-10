@@ -1,0 +1,78 @@
+{
+  "args": [
+    "task-1"
+  ],
+  "capability": "checks",
+  "command": [
+    "helix",
+    "task",
+    "checks",
+    "--output",
+    "json"
+  ],
+  "expect": [
+    {
+      "blocking": true,
+      "message": "",
+      "name": "Oracle",
+      "source": "helix",
+      "status": "passed"
+    },
+    {
+      "blocking": true,
+      "message": "a test name hides what it checks",
+      "name": "Test quality",
+      "source": "helix",
+      "status": "failed"
+    },
+    {
+      "blocking": true,
+      "message": "",
+      "name": "Media ablation",
+      "source": "helix",
+      "status": "blocked"
+    },
+    {
+      "blocking": false,
+      "message": "",
+      "name": "Readme style",
+      "source": "helix",
+      "status": "passed"
+    },
+    {
+      "blocking": true,
+      "message": "",
+      "name": "Duplicate check",
+      "source": "helix",
+      "status": "skipped"
+    }
+  ],
+  "kwargs": {},
+  "note": "Hand-written in the JSON shapes HelixConnector parses (as in test_helix_connector.py), not captured from the CLI. Replace it with a real read-only recording when the connector's command changes.",
+  "raw": {
+    "checks": [
+      {
+        "name": "Oracle",
+        "status": "Passed"
+      },
+      {
+        "message": "a test name hides what it checks",
+        "name": "Test quality",
+        "status": "Failed"
+      },
+      {
+        "name": "Media ablation",
+        "status": "Blocked"
+      },
+      {
+        "name": "Readme style",
+        "status": "passed"
+      },
+      {
+        "name": "Duplicate check",
+        "result": "not run"
+      }
+    ]
+  },
+  "returncode": 0
+}

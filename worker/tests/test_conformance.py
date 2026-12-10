@@ -1,13 +1,13 @@
-"""The connector conformance kit, applied to FakeConnector and to a small CLI-style connector, plus tests that the kit
-catches each kind of broken connector."""
+"""The connector conformance kit, applied to FakeConnector, HelixConnector and a small CLI-style connector, plus tests
+that the kit catches each kind of broken connector."""
 import json
 import subprocess
 from pathlib import Path
 
 import pytest
 
-from pipeline_worker.platforms import (Capability, CheckResult, EvalResult, FakeConnector, Outcome, ReviewPoint,
-                                       list_profiles, load_profile)
+from pipeline_worker.platforms import (Capability, CheckResult, EvalResult, FakeConnector, HelixConnector, Outcome,
+                                       ReviewPoint, list_profiles, load_profile)
 from pipeline_worker.platforms.conformance import (PLATFORM_WRITES, READ_ONLY, SIGNATURES, RecordingError, ReplayRunner,
                                                    UnrecordedCall, assert_conformance, conformance_report,
                                                    load_recordings, save_recording, unguarded_writes)
@@ -70,6 +70,49 @@ class ExampleCliConnector:
 def test_fake_connector_conforms_under_every_profile(profile_id, tmp_path):
     assert_conformance(FakeConnector(), actions=load_profile(profile_id).actions, exercise=fake_exercise(tmp_path),
                        recordings=load_recordings(FIXTURES / "fake"), replay=fake_for, require_recordings=True)
+
+
+def profiles_using(platform):
+    return [p for p in list_profiles() if load_profile(p).connector == platform]
+
+
+class ScriptedHelix:
+    """Answers the helix commands that are not read-only (download, upload, author) with canned output, so their
+    return types can be checked without the CLI. Recordings never hold these calls."""
+
+    def __init__(self, dest):
+        self.dest = dest
+        self.calls = []
+
+    def __call__(self, argv, *args, **kwargs):
+        argv = [str(a) for a in argv]
+        self.calls.append(tuple(argv))
+        if argv[:3] == ["helix", "task", "download"]:
+            (self.dest / argv[3]).mkdir(parents=True)
+        uploaded = argv[:3] == ["helix", "task", "upload"]
+        stdout = json.dumps({"task_ref": "task-1", "uploaded": True}) if uploaded else ""
+        return subprocess.CompletedProcess(argv, 0, stdout=stdout, stderr="")
+
+
+@pytest.mark.parametrize("profile_id", profiles_using("helix"))
+def test_helix_connector_conforms_under_every_helix_profile(profile_id, tmp_path):
+    recs = load_recordings(FIXTURES / "helix")
+    pkg = tmp_path / "pkg"
+    pkg.mkdir()
+    runner = ScriptedHelix(tmp_path / "dl")
+    assert_conformance(HelixConnector(runner=runner), actions=load_profile(profile_id).actions,
+                       exercise={"download": ("task-1", tmp_path / "dl"), "upload": (pkg,),
+                                 "author": (pkg, "Reply with the task name. Do not edit any file.")},
+                       recordings=recs, replay=lambda rec: HelixConnector(runner=ReplayRunner([rec])),
+                       require_recordings=True)
+    assert [c[:3] for c in runner.calls] == [("helix", "task", "download"), ("helix", "task", "upload"),
+                                             ("helix", "task", "author")]
+
+
+def test_helix_profiles_include_the_live_one_and_the_drafts():
+    helix = profiles_using("helix")
+    assert "helix-swe-multimodal" in helix and len(helix) >= 7
+    assert all(load_profile(p).mode == "off" for p in helix if p != "helix-swe-multimodal")
 
 
 @pytest.mark.parametrize("caps", [[], ["download", "checks"], ["checks", "eval_results", "feedback", "upload"]])
