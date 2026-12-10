@@ -1,0 +1,288 @@
+#!/usr/bin/python3 -I
+"""pipeline-live: root helper that mounts the live release of the task pipeline (blue-green layout).
+
+Installed root-owned at /usr/local/sbin/pipeline-live (source: deploy/bluegreen/); bin/deploy calls it through sudo and
+pipeline-live.service runs "pipeline-live mount" at boot, before the pipeline services.
+
+  pipeline-live mount             mount the colour named in /home/coder/pipeline-deploy/LIVE (nothing to do if it is mounted)
+  pipeline-live switch <colour>   lazily unmount the live view and mount <colour> (blue or green) instead, then LIVE = <colour>
+  pipeline-live status            print what is mounted (needs no root)
+  pipeline-live umount            lazily unmount the data and the live view (LIVE is kept)
+
+The live view is /home/coder/pipeline-deploy/<colour> bound read-only at /home/coder/pipeline, with /home/coder/pipeline-data
+bound read-write at /home/coder/pipeline/data. Bind mounts (not symlinks) keep realpath() of every live path under
+/home/coder/pipeline, which pipeline-sbx, the worker and the API compare against. Both mounts are made private, so the data
+mount never shows up inside the slot folder itself (the root mount is shared). Only a sub-command and a colour are accepted
+on the command line; every path is fixed here.
+"""
+import collections
+import os
+import re
+import subprocess
+import sys
+
+COLOURS = ("blue", "green")
+USAGE = "usage: pipeline-live mount | switch <blue|green> | status | umount"
+
+Layout = collections.namedtuple("Layout", "live deploy data mountinfo")
+LAYOUT = Layout(live="/home/coder/pipeline", deploy="/home/coder/pipeline-deploy", data="/home/coder/pipeline-data",
+                mountinfo="/proc/self/mountinfo")
+MOUNT = "/bin/mount"
+UMOUNT = "/bin/umount"
+MAX_STACK = 8                      # unmount at most this many mounts stacked on one path
+
+
+class Refused(Exception):
+    """Bad arguments, or a layout this helper will not touch."""
+
+
+def parse(argv):
+    """(command, colour or None). Only the four sub-commands and the two colours are accepted, nothing else."""
+    argv = list(argv)
+    if len(argv) == 1 and argv[0] in ("mount", "status", "umount"):
+        return argv[0], None
+    if len(argv) == 2 and argv[0] == "switch" and argv[1] in COLOURS:
+        return "switch", argv[1]
+    raise Refused(USAGE)
+
+
+def live_file(layout):
+    return os.path.join(layout.deploy, "LIVE")
+
+
+def slot_dir(layout, colour):
+    if colour not in COLOURS:
+        raise Refused("colour must be blue or green")
+    return os.path.join(layout.deploy, colour)
+
+
+_ESC = re.compile(r"\\([0-7]{3})")
+
+
+def mount_points(layout):
+    """Mount points in mountinfo order (a path with stacked mounts is listed once per mount)."""
+    out = []
+    with open(layout.mountinfo, encoding="utf-8", errors="surrogateescape") as f:
+        for line in f:
+            parts = line.split()
+            if len(parts) > 4:
+                out.append(_ESC.sub(lambda m: chr(int(m.group(1), 8)), parts[4]))
+    return out
+
+
+def mounted(layout, path):
+    return path in mount_points(layout)
+
+
+def real_dir(path, what):
+    """path must be an absolute directory that is not, and is not reached through, a symlink."""
+    if not os.path.isabs(path) or os.path.realpath(path) != os.path.normpath(path):
+        raise Refused("%s must not be (or be reached through) a symlink: %s" % (what, path))
+    if not os.path.isdir(path):
+        raise Refused("%s is not a directory: %s" % (what, path))
+    return path
+
+
+def empty_dir(path, what):
+    real_dir(path, what)
+    if os.listdir(path):
+        raise Refused("%s must be an empty mount point: %s" % (what, path))
+    return path
+
+
+def check_slot(layout, colour):
+    slot = real_dir(slot_dir(layout, colour), "the %s slot" % colour)
+    if not os.path.isdir(os.path.join(slot, ".git")):
+        raise Refused("%s is not a git checkout" % slot)
+    empty_dir(os.path.join(slot, "data"), "the data folder of the %s slot" % colour)
+    return slot
+
+
+def read_live(layout):
+    path = live_file(layout)
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError as e:
+        raise Refused("cannot read %s: %s" % (path, e.strerror))
+    try:
+        data = os.read(fd, 64)
+    finally:
+        os.close(fd)
+    colour = data.decode("ascii", "replace").strip()
+    if colour not in COLOURS:
+        raise Refused("%s must hold blue or green, not %r" % (path, colour[:20]))
+    return colour
+
+
+def write_live(layout, colour):
+    """Atomically replace LIVE (temporary file, fsync, rename, fsync of the folder)."""
+    if colour not in COLOURS:
+        raise Refused("colour must be blue or green")
+    path = live_file(layout)
+    tmp = "%s.tmp-%d" % (path, os.getpid())
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+    try:
+        os.write(fd, (colour + "\n").encode("ascii"))
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    os.rename(tmp, path)
+    dfd = os.open(layout.deploy, os.O_RDONLY)
+    try:
+        os.fsync(dfd)
+    finally:
+        os.close(dfd)
+
+
+def same_dir(a, b):
+    sa, sb = os.stat(a), os.stat(b)
+    return (sa.st_dev, sa.st_ino) == (sb.st_dev, sb.st_ino)
+
+
+def state(layout):
+    """What is mounted now: mounted (bool), colour (blue, green or None), ro (bool), data (bool)."""
+    data_mp = os.path.join(layout.live, "data")
+    st = {"mounted": mounted(layout, layout.live), "colour": None, "ro": False, "data": False}
+    if st["mounted"]:
+        for c in COLOURS:
+            s = slot_dir(layout, c)
+            if os.path.isdir(s) and same_dir(layout.live, s):
+                st["colour"] = c
+        st["ro"] = bool(os.statvfs(layout.live).f_flag & os.ST_RDONLY)
+        st["data"] = mounted(layout, data_mp) and os.path.isdir(layout.data) and same_dir(data_mp, layout.data)
+    return st
+
+
+def is_live(layout, colour):
+    st = state(layout)
+    return st["mounted"] and st["colour"] == colour and st["ro"] and st["data"]
+
+
+def mount_plan(layout, colour):
+    """The mount commands that put <colour> live (run after the old view is gone)."""
+    slot = slot_dir(layout, colour)
+    data_mp = os.path.join(layout.live, "data")
+    return [
+        [MOUNT, "--bind", slot, layout.live],
+        [MOUNT, "--make-private", layout.live],
+        [MOUNT, "-o", "remount,bind,ro,nosuid,nodev", layout.live],
+        [MOUNT, "--bind", layout.data, data_mp],
+        [MOUNT, "--make-private", data_mp],
+    ]
+
+
+def unmount_all(layout, run):
+    """Lazily unmount the data mount, then the live view (every stacked copy); running processes keep their old view."""
+    for path in (os.path.join(layout.live, "data"), layout.live):
+        n = 0
+        while mounted(layout, path):
+            if n >= MAX_STACK:
+                raise Refused("%s is still mounted after %d unmounts" % (path, n))
+            run([UMOUNT, "-l", path])
+            n += 1
+
+
+def check_layout(layout):
+    real_dir(layout.live, "the live mount point")
+    real_dir(layout.deploy, "the deploy folder")
+    real_dir(layout.data, "the data folder")
+
+
+def apply(layout, colour, run, check=None):
+    """Mount <colour> as the live view. check(layout, colour) confirms the result (default: device and inode match)."""
+    check = check or is_live
+    check_layout(layout)
+    check_slot(layout, colour)
+    unmount_all(layout, run)
+    empty_dir(layout.live, "the live mount point (after unmounting)")
+    plan = mount_plan(layout, colour)
+    for cmd in plan[:3]:
+        run(cmd)
+    empty_dir(os.path.join(layout.live, "data"), "the data mount point in the live view")
+    for cmd in plan[3:]:
+        run(cmd)
+    if not check(layout, colour):
+        raise Refused("after mounting %s the live view is not right: %s" % (colour, describe(layout)))
+
+
+def describe(layout):
+    try:
+        st = state(layout)
+    except (OSError, Refused) as e:
+        return "unknown (%s)" % e
+    if not st["mounted"]:
+        return "nothing mounted at %s" % layout.live
+    return "%s at %s (%s), data %s" % (st["colour"] or "an unknown folder", layout.live,
+                                       "read-only" if st["ro"] else "WRITABLE",
+                                       "mounted" if st["data"] else "NOT mounted")
+
+
+def cmd_switch(layout, colour, run, check=None):
+    apply(layout, colour, run, check)
+    write_live(layout, colour)
+    print("live: %s" % colour)
+
+
+def cmd_mount(layout, run, check=None):
+    colour = read_live(layout)
+    if (check or is_live)(layout, colour):
+        print("live: %s (already mounted)" % colour)
+        return
+    apply(layout, colour, run, check)
+    print("live: %s" % colour)
+
+
+def cmd_umount(layout, run):
+    real_dir(layout.live, "the live mount point")
+    unmount_all(layout, run)
+    print("unmounted %s" % layout.live)
+
+
+def cmd_status(layout):
+    """Exit 0 when the mounted colour is the one LIVE names, read-only, with the data mounted; 3 otherwise."""
+    try:
+        recorded = read_live(layout)
+    except Refused as e:
+        recorded = None
+        print("LIVE file: %s" % e)
+    else:
+        print("LIVE file: %s" % recorded)
+    print("mounted:   %s" % describe(layout))
+    try:
+        return 0 if recorded and is_live(layout, recorded) else 3
+    except (OSError, Refused):
+        return 3
+
+
+def run_cmd(cmd):
+    r = subprocess.run(cmd)
+    if r.returncode != 0:
+        raise Refused("%s failed (exit %d)" % (" ".join(cmd), r.returncode))
+
+
+def main(argv, layout=LAYOUT, run=run_cmd, check=None, euid=None):
+    try:
+        cmd, colour = parse(argv)
+    except Refused as e:
+        sys.stderr.write("pipeline-live: %s\n" % e)
+        return 2
+    if cmd == "status":
+        return cmd_status(layout)
+    if (os.geteuid() if euid is None else euid) != 0:
+        sys.stderr.write("pipeline-live: must run as root (sudo)\n")
+        return 1
+    try:
+        if cmd == "switch":
+            cmd_switch(layout, colour, run, check)
+        elif cmd == "mount":
+            cmd_mount(layout, run, check)
+        else:
+            cmd_umount(layout, run)
+    except (Refused, OSError) as e:
+        sys.stderr.write("pipeline-live: %s\n" % e)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
