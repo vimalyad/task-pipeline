@@ -144,7 +144,8 @@ def candidate_test_files(repo: Path, seeds: list[str], runner: str, limit: int =
 
 def _config(st: BuildState, test_paths: list[str], f2p=(), p2p=()) -> dict:
     tmpl = json.loads((TEMPLATE_DIR / "tests" / "config.json").read_text())
-    tmpl.update({"protected_paths": protected_globs(test_paths), "fail_to_pass": list(f2p), "pass_to_pass": list(p2p),
+    graded = [test.split("::", 1)[0] for test in (*f2p, *p2p) if "::" in test]
+    tmpl.update({"protected_paths": protected_globs([*test_paths, *(p for p in graded if is_test_path(p))]), "fail_to_pass": list(f2p), "pass_to_pass": list(p2p),
                  "test_cmd": st.test_cmd if isinstance(st.test_cmd, list) else [st.test_cmd],
                  "log_parser": st.log_parser})
     return tmpl
