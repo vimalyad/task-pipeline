@@ -115,15 +115,17 @@ def ladder_effort(key: str) -> str | None:
     return v if v in allowed else None
 
 
-def _cmd(task_path: str, job: str, key: str, attempts: int, conc: int, snapshot: bool = True, effort: str | None = None) -> list[str]:
+def _cmd(task_path: str, job: str, key: str, attempts: int, conc: int, snapshot: bool = True, effort: str | None = None,
+         family_id: str = "") -> list[str]:
     agent, model, _ = MODELS[key]
     c = [str(HARBOR), "run", "-p", task_path, "-a", agent]
     if model:
         c += ["-m", model]
     if effort and agent != "oracle":
         c += ["--ak", f"reasoning_effort={effort}"]   # claude-code: --effort / CLAUDE_CODE_EFFORT_LEVEL; codex: -c model_reasoning_effort
-    c += ["-k", str(attempts), "-n", str(conc), "-e", "daytona", "--ek", f"auto_snapshot={'true' if snapshot else 'false'}", "-o", str(JOBS), "-y", "-q",
-          "--debug", "--environment-build-timeout-multiplier", "3", "--job-name", job]
+    c += ["-k", str(attempts), "-n", str(conc), "-e", "daytona", "--ek", f"auto_snapshot={'true' if snapshot else 'false'}"]
+    c += daytona_ek(sandbox_labels(job, family_id))
+    c += ["-o", str(JOBS), "-y", "-q", "--debug", "--environment-build-timeout-multiplier", "3", "--job-name", job]
     if agent != "oracle":
         for h in _hcfg().get("harness_env_hosts", HARNESS_ENV_HOSTS):
             c += ["--allow-environment-host", h]
@@ -250,6 +252,73 @@ def scan_job(job: str, key: str) -> list[dict]:
 
 
 # ------------------------------------------------------------------------------------------ Daytona (only our resources)
+# The organisation is shared with other projects, some of which also run Harbor with the same vN__xxxxxxx trial naming, so a
+# sandbox is ours only when it carries our labels. Convention (docs/daytona-sandboxes.md):
+#   task-pipeline.managed = "true"        task-pipeline.source = the component that created it ("harbor-run" here)
+#   task-pipeline.family  = family id     task-pipeline.job    = Harbor job name
+# Values are label_value()s: [A-Za-z0-9._-], at most 63 characters, so they stay far inside Daytona's limits.
+LABEL_MANAGED = "task-pipeline.managed"
+LABEL_SOURCE = "task-pipeline.source"
+LABEL_FAMILY = "task-pipeline.family"
+LABEL_JOB = "task-pipeline.job"
+SOURCE_HARBOR_RUN = "harbor-run"
+LABEL_VALUE_MAX = 63
+_LABEL_BAD = re.compile(r"[^A-Za-z0-9._-]+")
+# Lifetime backstops for a sandbox whose Harbor process died (worker killed or restarted): Harbor's keepalive refreshes
+# activity every minute and re-arms the TTL while it owns a sandbox, so neither fires during a live trial.
+SANDBOX_AUTO_STOP_MIN = 30
+SANDBOX_TTL_MIN = 360
+
+
+def label_value(s) -> str:
+    """A label value within the convention: [A-Za-z0-9._-], starting and ending alphanumeric, at most 63 characters. A value
+    that does not fit as is keeps a readable prefix and ends in a hash of the full input, so it stays unique and stable."""
+    s = str(s)
+    v = _LABEL_BAD.sub("-", s).strip("-._")
+    if v == s and 0 < len(v) <= LABEL_VALUE_MAX:
+        return v
+    h = hashlib.sha256(s.encode()).hexdigest()[:8]
+    head = v[:LABEL_VALUE_MAX - len(h) - 1].rstrip("-._")
+    return f"{head}-{h}" if head else h
+
+
+def owned_labels(source: str = SOURCE_HARBOR_RUN, *, family: str = "", job: str = "") -> dict[str, str]:
+    """The label filter for our sandboxes of one source, narrowed to a family and/or a job when given."""
+    out = {LABEL_MANAGED: "true", LABEL_SOURCE: source}
+    if family:
+        out[LABEL_FAMILY] = label_value(family)
+    if job:
+        out[LABEL_JOB] = label_value(job)
+    return out
+
+
+def sandbox_labels(job: str, family_id: str = "", source: str = SOURCE_HARBOR_RUN) -> dict[str, str]:
+    """The labels every sandbox of this Harbor job is created with."""
+    return owned_labels(source, family=family_id or "", job=job)
+
+
+def sandbox_lifecycle() -> dict[str, int]:
+    """[harbor] sandbox_auto_stop_min / sandbox_ttl_min (re-read on every use; positive integers, else the defaults). A stop
+    deletes the sandbox at once (auto_delete_interval_mins=0)."""
+    h = _hcfg()
+
+    def minutes(name: str, default: int) -> int:
+        v = h.get(name, default)
+        return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else default
+    return {"auto_stop_interval_mins": minutes("sandbox_auto_stop_min", SANDBOX_AUTO_STOP_MIN),
+            "auto_delete_interval_mins": 0,
+            "ttl_minutes": minutes("sandbox_ttl_min", SANDBOX_TTL_MIN)}
+
+
+def daytona_ek(labels: dict[str, str]) -> list[str]:
+    """Harbor --ek arguments for our labels and the explicit auto-stop / auto-delete / TTL (Harbor's Daytona environment
+    parses each value as JSON, so labels arrive as a dict of strings and the minutes as integers)."""
+    out = ["--ek", "labels=" + json.dumps(labels, separators=(",", ":"), sort_keys=True)]
+    for k, v in sandbox_lifecycle().items():
+        out += ["--ek", f"{k}={v}"]
+    return out
+
+
 def _daytona(method: str, path: str, **kw):
     h = {"Authorization": f"Bearer {SECRETS.get('DAYTONA_API_KEY', '')}"}
     return httpx.request(method, DAYTONA + path, headers=h, timeout=30, **kw)
@@ -376,7 +445,7 @@ async def _run_job(task_path: str, job: str, key: str, attempts: int, stop_above
         cmd = mock.harbor_cmd(job, mock_plan, family_id)
     else:
         (JOBS / job / ".daytona").write_text("")
-        cmd = _cmd(task_path, job, key, attempts, attempts, snapshot, effort)
+        cmd = _cmd(task_path, job, key, attempts, attempts, snapshot, effort, family_id=family_id)
     log = open(JOBS.parent / "logs" / f"{job}.out", "ab")
     p = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, env=_harbor_env(), start_new_session=True)
     proc.register(p.pid, "harbor", family_id, job, cmd)

@@ -126,6 +126,8 @@ timeout_min = 2
 poll_s = 30              # job folder polling interval
 ladder_effort = { luna = "max", haiku = "max", sol = "max", opus = "max" }
 sweep_every_min = 60     # sandbox/snapshot sweeper (only resources our job folders name)
+sandbox_auto_stop_min = 30  # Daytona auto-stop of our sandboxes (a stop deletes them); Harbor keeps live ones active every minute
+sandbox_ttl_min = 360    # Daytona TTL of our sandboxes; Harbor re-arms it while it owns them, so it only fires after the worker died
 timeout_counts_as_fail = true  # a ladder model's AgentTimeoutError = scored FAIL (reward 0, not replaced); oracle timeouts stay errors. Re-read per trial
 snapshot_mode = "never"  # Daytona snapshots: "auto" = snapshot, re-run as <job>-nosnap with auto_snapshot=false when the quota is full; "never" = no snapshots; "always" = old behaviour (wait on quota)
 
