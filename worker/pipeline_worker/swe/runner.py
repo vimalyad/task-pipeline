@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 
 from . import harness as swe_harness
-from .common import LOCAL_BIN, base_env, docker_group, read_json, run as run_cmd
+from .common import LOCAL_BIN, base_env, docker_group, read_json, run as run_cmd, task_name, task_work_dir
 
 HARBOR = LOCAL_BIN / "harbor"
 
@@ -40,7 +40,7 @@ def make_harness_runner(task_dir, *, work_dir: Path | None = None, build=None, h
     ``build(task_dir, log_dir) -> {"tag": ...}`` and ``harness(task_dir, image, model_patch, config, out_dir, label)
     -> HarnessRun`` default to swe.harness; tests pass fakes."""
     task_dir = Path(task_dir)
-    work = Path(work_dir) if work_dir else task_dir.parent / f".{task_dir.name}.work"
+    work = Path(work_dir) if work_dir else task_work_dir(task_name(task_dir))
     build = build or swe_harness.build_image
     harness = harness or swe_harness.run_harness
     state = {"image": None, "hash": None, "n": 0}
@@ -73,7 +73,7 @@ def make_test_runner(meta, task_dir, work_dir: Path | None = None):
 def oracle(task_dir, *, jobs_dir: Path | None = None, run=None, timeout: float = 5400) -> dict:
     """Driver.oracle default: one Harbor oracle trial on local Docker. Returns {ok, detail, reward, ...}."""
     task_dir = Path(task_dir).resolve()
-    jobs = Path(jobs_dir) if jobs_dir else task_dir.parent / f".{task_dir.name}.work" / "oracle"
+    jobs = Path(jobs_dir) if jobs_dir else task_work_dir(task_name(task_dir)) / "oracle"
     jobs.mkdir(parents=True, exist_ok=True)
     job = f"oracle-{int(time.time())}"
     argv = docker_group([str(HARBOR), "run", "-p", str(task_dir), "-a", "oracle", "-k", "1", "-n", "1", "-e", "docker",

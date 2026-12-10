@@ -31,7 +31,7 @@ from pathlib import Path, PurePosixPath
 from . import checks
 from . import dockerfile as dfile
 from . import ids as swe_ids
-from .common import append_jsonl, base_env, now, read_json, run, template_dir
+from .common import append_jsonl, base_env, now, read_json, run, task_name, task_work_dir, template_dir
 from .patches import guess_language, is_test_path, parse_diff, protected_globs, split_diff
 
 TEST_EXTS = {"pytest": (".py",), "vitest": (".ts", ".tsx", ".js", ".jsx", ".mts", ".mjs"),
@@ -356,7 +356,7 @@ def assemble(task_dir: Path, *, source, base_commit: str, head: str,
     fail_to_pass = list(fail_to_pass or [])
     pass_to_pass = list(pass_to_pass or [])
     task_dir = Path(task_dir)
-    work = Path(work_dir) if work_dir else task_dir.parent / f".{task_dir.name}.work"
+    work = Path(work_dir) if work_dir else task_work_dir(task_name(task_dir))
     log = log or work / "build-log.jsonl"
     res = BuildResult(task_dir=str(task_dir))
     meta: dict = {"repo": str(source), "pr": pr}
