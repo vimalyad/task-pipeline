@@ -1,6 +1,8 @@
 #!/bin/bash
 # Operator helper for the task pipeline. Usage: pipeline status|url|password|mcp-token|mcp-url|quiet|restart [--force]|rebuild [--force]|qc <task_dir> [out.json]|logs <service>|dryrun|health [--force]|replay|lessons <cmd>
 set -e
+# qc, dryrun and health start the worker venv's Python directly ("uv run" writes into the venv, and after the blue-green
+# switch-over $P is a read-only bind mount; bin/deploy syncs the venv when it builds a release).
 P=/home/coder/pipeline
 T=/opt/pipeline-tools
 SERVICES="postgresql pipeline-kafka pipeline-temporal pipeline-api pipeline-worker pipeline-instruction-drafter pipeline-mcp pipeline-proxy pipeline-ngrok"
@@ -27,6 +29,12 @@ case "${1:-status}" in
     fi
     sudo systemctl restart $SERVICES; sleep 5; "$0" status ;;
   rebuild)
+    # Blue-green layout: $P is the read-only bind mount of the live release; releases are built in the idle slot instead.
+    if mountpoint -q "$P"; then
+      echo "refusing to rebuild: $P is the read-only live release. Merge the change through a pull request, then use bin/deploy"
+      echo "(bin/deploy deploy builds and verifies it in the idle slot and switches to it; see docs/DEPLOYMENT.md)"
+      exit 1
+    fi
     # G11: a workflow code change breaks determinism for families in flight. Refuse while non-dryrun families are active.
     if [ "${2:-}" != "--force" ]; then
       ACTIVE=$(PGPASSWORD=$(grep -m1 '^PG_PASSWORD=' /home/coder/.config/evals/pipeline.env | cut -d= -f2- | tr -d "'\"") psql -h 127.0.0.1 -U pipeline -d pipeline -tAc "select coalesce(string_agg(id, ' '), '') from families where not legacy and not dryrun and id not like 'smoke-test%' and id not like 'dryrun-%' and coalesce(status,'') not in ('final','failed','dropped','rejected')" 2>/dev/null || echo "?")
@@ -50,18 +58,18 @@ case "${1:-status}" in
     [ -n "${2:-}" ] || { echo "usage: pipeline qc <task_dir> [out.json]"; exit 1; }
     TD=$(realpath "$2")
     OUT=$(realpath -m "${3:-$P/data/store/qc/standalone/$(basename "$TD")-$(date -u +%Y%m%dT%H%M%S).json}")
-    cd $P/worker && exec /home/coder/.local/bin/uv run -q --python 3.12 python -m pipeline_worker.qc "$TD" "$OUT"
+    cd $P/worker && exec .venv/bin/python -m pipeline_worker.qc "$TD" "$OUT"
     ;;
   logs) sudo journalctl -u "${2:-pipeline-worker}" -n "${3:-100}" --no-pager ;;
   dryrun)
     # zero-spend end-to-end self-test with mock engines (needs [dryrun] enabled = true); see README "Dry run"
     shift
-    cd $P/worker && exec /home/coder/.local/bin/uv run -q --python 3.12 python $P/bin/dryrun.py "$@"
+    cd $P/worker && exec .venv/bin/python $P/bin/dryrun.py "$@"
     ;;
   health)
     # limitfb: one health check now (deterministic checks; Codex diagnosis only if something is wrong; capped)
     shift
-    cd $P/worker && exec /home/coder/.local/bin/uv run -q --python 3.12 python -m pipeline_worker.health --force "$@"
+    cd $P/worker && exec .venv/bin/python -m pipeline_worker.health --force "$@"
     ;;
   replay)
     # limitfb: replay running (and recent closed) TaskFamilyWorkflow histories against the built workflow code (determinism)
