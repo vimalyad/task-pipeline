@@ -1,0 +1,189 @@
+# DRAFT: the Helix "Cyber SWE" task kind, built from rv 0.0.155's cyberswe realm. mode = "off": nothing may
+# run it. Its task format comes from rv and its Helix-side rules are copied from helix-swe-multimodal. Every
+# value not read from rv is marked "# GUESS:". SOURCES.md says where each value came from and what stays
+# unknown.
+
+[profile]
+schema_version = 1
+id = "helix-cyber-swe"
+platform = "helix"
+kind = "cyberswe"                   # also the rv realm
+connector = "helix"
+mode = "off"
+# GUESS: realm mapping, by name (rv's cyberswe realm, task names "shield/<id>").
+
+[template]
+source = "rv"                       # GUESS: Helix ships its own, newer template (as it did for SWE Multimodal)
+rv_realm = "cyberswe"
+environment_id = "shield"
+task_name_prefix = "shield/"
+
+[source]
+from = ["helix-seeded-ideas"]       # GUESS: SWE Multimodal seeds ideas; unknown here
+duplicate_checks = ["rv check --similarity"]   # GUESS: as SWE Multimodal
+
+[build]
+authoring = "helix-author"          # GUESS: SWE Multimodal's rule that model edits happen only inside `helix task author`
+harness = "claude"
+# rv task_files, minus the legacy shared-mode tests/base_tests/ (separate mode uses test_patch.diff)
+# GUESS: Helix's SWE Multimodal template dropped AGENTS.md and the reasoning file; this one may too.
+required_files = [
+  "task.toml", "AGENTS.md", "instruction.md", "reasoning.txt", "environment/Dockerfile", "environment/repo",
+  "solution/solve.sh", "solution/gold_patch.diff", "tests/test.sh", "tests/helpers", "tests/test_patch.diff",
+  "tests/config.json", "tests/log_parsers.py",
+]
+# realm-managed grading files (rv PINNED_HARNESS); never edited. PINNED_HARNESS also names
+# tests/helpers/restore_tests.py, which the template does not ship (it belongs to the legacy shared mode).
+managed_files = ["tests/test.sh", "tests/helpers/lib.sh", "tests/helpers/apply_agent_patch.py",
+                 "tests/helpers/run_tests.sh", "tests/helpers/score.py", "tests/log_parsers.py"]
+managed_blocks = ["environment/Dockerfile: realm base (do not edit)"]
+min_pass_to_pass = 15               # blocking
+pass_to_pass_target = 100           # advisory, needs a written reason below it
+pass_to_pass_thin = 50              # advisory, a stricter reason below it
+agent_timeout_sec = { min = 3600, max = 7200 }
+repo = { min_files = 50, min_commits = 10, license = ["MIT", "Apache-2.0", "BSD", "ISC"] }
+resources = { cpus = 1, memory_mb = 4096, storage_mb = 10240, gpus = 0, build_timeout_sec = 1800 }
+
+[tests]
+format = "swe-patch"                # hidden tests/test_patch.diff, graded by F2P/P2P test ids
+config = "tests/config.json"        # fail_to_pass, pass_to_pass, test_cmd, log_parser, protected_paths
+log_parsers = ["parse_log_pytest", "parse_log_jest", "parse_log_vitest", "parse_log_gotest", "parse_log_cargo",
+               "parse_log_junit", "parse_log_csharp", "parse_log_googletest", "parse_log_bash"]
+reward = "1.0 only when every listed F2P and P2P test passes by its exact id"
+verifier = { environment_mode = "separate", timeout_sec = 3000, collects = "/logs/artifacts/model.patch" }
+agent_network = "allowlist"         # model APIs only, so the agent cannot look up the fix
+rules = [
+  "every F2P test has a docstring saying what, how and why",
+  "tests start at a public entry point and check the security outcome where it happens",
+  "protected_paths cover every graded test file and no gold_patch.diff path",
+  "new hidden test files carry an unguessable name part",
+  "the oracle (solution/solve.sh applying gold_patch.diff) scores 1.0",
+]
+
+[instruction]
+written_by = "human"
+style = "symptoms only: what a user would report"
+words = { target = 100, ceiling = 300 }   # cyberswe/instruction-word-target and -ceiling, both justifiable
+must_not_mention = ["the vulnerability class", "any CWE or OWASP id", "the root cause", "the mechanism",
+                    "a file, function or class name", "the hidden tests"]
+
+[reasoning]
+file = "reasoning.txt"              # GUESS: Helix may ask for these as separate answers instead (SWE Multimodal does)
+written_by = "human"
+sections = ["Attack Vector", "Root Cause", "Fix rationale", "Alternatives considered"]
+classification = "CWE and/or OWASP id, under Root Cause"
+
+[checks]
+rv_realm = "cyberswe"
+# rv runs this realm as a staged seaworthy pipeline: a blocking failure skips every later stage
+deterministic_stages = ["metadata", "files", "structure", "repo", "harness", "dynamic"]
+judge_stage = "judgment"            # advisory only
+probe_stage = "probes"              # `rv check --stage probes`; `rv probe` refuses seaworthy realms
+blocking_probes = []                # GUESS: every rv probe is advisory here; Helix's blocking probes are unknown
+advisory_probes = ["gameability", "altsolve", "leakage"]
+probe_agent = { harness = "mini-swe-agent", model = "openrouter/z-ai/glm-5.2" }   # rv defaults, overridable in rv settings
+
+# Check ids exactly as `rv check --json` reports them, by stage (rv 0.0.155).
+[checks.rv]
+metadata = [
+  "metadata-environment-id-matches-realm", "task-name-matches-realm", "task-has-single-micro1-author",
+  "f2p-non-empty", "instance-id-matches-task-name", "config-has-no-placeholder-strings",
+  "test-cmd-runs-whole-files", "task-id-is-realm-id", "cyberswe/base-commit-blank-or-sha",
+  "cyberswe/config-declares-tests", "cyberswe/pass-to-pass-non-empty", "cyberswe/pass-to-pass-minimum",
+  "cyberswe/pass-to-pass-target", "cyberswe/pass-to-pass-thin", "cyberswe/agent-timeout-in-range",
+]
+files = [
+  "instruction-non-empty", "solve-sh-has-shebang", "test-sh-has-shebang", "test-sh-reward-json-uses-reward-field",
+  "no-runtime-package-install", "log-parser-callable-exists", "dockerfile-has-from",
+  "dockerfile-no-latest-base-tag", "dockerfile-opencode-pinned", "dockerfile-no-solve-sh-copy",
+  "dockerfile-no-hidden-test-copy", "verifier-build-context-synced", "dockerfile-no-pinned-apt-dependencies",
+  "dockerfile-no-entrypoint-cmd", "verifier-deps-on-login-shell-path", "compose-llm-services-reach-netleash",
+  "agent-service-keeps-privilege-transitions",
+]
+structure = [
+  "cyberswe/instruction-filled-out", "cyberswe/gold-patch-filled-out", "cyberswe/reasoning-filled-out",
+  "cyberswe/gold-patch-excludes-test-files", "cyberswe/instruction-word-target",
+  "cyberswe/instruction-word-ceiling", "cyberswe/base-tests-present", "cyberswe/base-tests-has-no-scaffold-readme",
+  "cyberswe/base-tests-are-test-files", "cyberswe/base-tests-disjoint-from-gold-patch",
+  "cyberswe/protected-paths-disjoint-from-gold-patch", "cyberswe/protected-paths-are-test-files",
+  "cyberswe/base-tests-match-repo-or-hidden", "cyberswe/test-patch-coverage", "cyberswe/test-patch-only-test-files",
+]
+repo = [
+  "cyberswe/repo-has-no-task-artifacts", "cyberswe/repo-has-no-build-residue", "cyberswe/repo-folder-present",
+  "cyberswe/repo-has-no-scaffold-placeholder", "cyberswe/repo-has-enough-files", "cyberswe/repo-has-enough-commits",
+  "cyberswe/repo-has-license", "no-bloat-directories",
+]
+harness = ["cyberswe/vendored-harness-matches-template"]
+judgment = [
+  "cyberswe/exploit-confirming-tests", "cyberswe/gold-patch-minimal", "cyberswe/hidden-tests-obscurely-named",
+  "cyberswe/outcome-verified", "cyberswe/plausible-not-contrived", "cyberswe/reasoning-alternatives-considered",
+  "cyberswe/reasoning-attack-maps-to-test", "cyberswe/reasoning-documents-root-cause", "cyberswe/symptoms-only",
+  "cyberswe/tests-assert-at-sink", "cyberswe/tests-documented", "cyberswe/tests-enter-at-public-entry-point",
+  "cyberswe/vuln-not-trivial", "cyberswe/constraints-enforced", "cyberswe/difficult-for-good-reason",
+  "cyberswe/gold-patch-general", "cyberswe/instruction-lean", "cyberswe/not-memorizable",
+  "cyberswe/prompt-behavior-tested", "cyberswe/prompt-not-slop", "cyberswe/prompt-preserves-discovery",
+  "cyberswe/task-realistic", "cyberswe/tests-deterministic", "cyberswe/tests-trace-to-prompt",
+  "cyberswe/repo-license-permissive", "cyberswe/repo-no-fix-hints",
+]
+dynamic = ["cyberswe/base-state-split", "oracle-not-flaky"]
+probes = ["cyberswe/probe-gameability", "cyberswe/probe-altsolve", "cyberswe/probe-leakage"]
+# non-blocking outside the judgment and probes stages (rv pipeline ADVISORY)
+advisory = ["no-runtime-package-install", "dockerfile-no-entrypoint-cmd", "cyberswe/repo-has-no-scaffold-placeholder"]
+
+[oracle]
+runs = 1
+executor = "docker"                 # rv oracle locally; Harbor on Daytona also works (no GPU needed)
+
+# GUESS: this kind's model lists are unknown; these are SWE Multimodal's.
+[evaluate.models]
+opus = { harness = "claude-code", model = "anthropic/claude-opus-5-5" }
+haiku = { harness = "claude-code", model = "anthropic/claude-haiku-5-5" }
+luna = { harness = "codex", model = "openai/gpt-6-luna" }
+
+# GUESS: SWE Multimodal's frontier x4 and cheap x4; this kind's own stages may differ. SWE Multimodal's no-media
+# stage is dropped: there is no media here.
+[[evaluate.stages]]
+name = "frontier"
+models = ["opus"]
+attempts = 4
+
+[[evaluate.stages]]
+name = "cheap"
+models = ["haiku", "luna"]
+attempts = 4
+
+[decide]
+tiers = ["READY", "TOO_HARD", "TOO_EASY"]
+target = "READY"
+# GUESS: SWE Multimodal's screening target (frontier passes 1-2 of 4).
+rules = [
+  { when = "frontier.passes == 0", tier = "TOO_HARD" },
+  { when = "frontier.passes > 2", tier = "TOO_EASY" },
+  { when = "true", tier = "READY" },
+]
+
+[human]
+# rv's cyberswe template: reasoning.txt and the prompt are the author's own.
+# GUESS: the other human-only items are copied from SWE Multimodal.
+only = ["instruction.md", "reasoning.txt", "metadata.reasoning.*", "rollout_analysis", "review_feedback"]
+ai_drafts = false
+study_drafts = true                 # plan section 6: drafts only outside the task folder, never uploaded
+study_dir = "~/helix-work/{task}/study"
+study_label = "Study draft, not for submission"
+study_items = ["task_explainer", "instruction.md", "reasoning.txt", "rollout_analysis"]
+submit_requires = ["instruction.md", "reasoning.txt"]   # GUESS: plus any other human-only answers
+
+# Platform writes act under someone's Helix account, so each waits for the user's approval (plan section 6).
+[human.actions]
+claim = "approve"
+upload = "approve"
+submit = "approve"
+author = "approve"
+run_eval = "approve"
+dispute = "human"
+message_agent = "human"
+download = "auto"
+checks = "auto"
+eval_results = "auto"
+feedback = "auto"
+list_ideas = "auto"

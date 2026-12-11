@@ -1,0 +1,40 @@
+{
+  "args": [
+    "task-1"
+  ],
+  "capability": "checks",
+  "command": [
+    "examplecli",
+    "checks",
+    "task-1",
+    "--output",
+    "json"
+  ],
+  "expect": [
+    {
+      "blocking": true,
+      "message": "",
+      "name": "Oracle",
+      "source": "examplecli",
+      "status": "passed"
+    },
+    {
+      "blocking": true,
+      "message": "the prompt alone carries the bug",
+      "name": "Media necessity",
+      "source": "examplecli",
+      "status": "failed"
+    },
+    {
+      "blocking": false,
+      "message": "",
+      "name": "Gameability",
+      "source": "examplecli",
+      "status": "blocked"
+    }
+  ],
+  "kwargs": {},
+  "note": "Made-up CLI output; shows the format a real CLI connector's recordings take.",
+  "raw": "{\n \"task\": \"task-1\",\n \"checks\": [\n  {\n   \"name\": \"Oracle\",\n   \"state\": \"pass\",\n   \"required\": true\n  },\n  {\n   \"name\": \"Media necessity\",\n   \"state\": \"fail\",\n   \"required\": true,\n   \"detail\": \"the prompt alone carries the bug\"\n  },\n  {\n   \"name\": \"Gameability\",\n   \"state\": \"blocked\",\n   \"required\": false\n  }\n ]\n}",
+  "returncode": 0
+}

@@ -1,0 +1,42 @@
+{
+  "args": [
+    2
+  ],
+  "capability": "list_ideas",
+  "command": [
+    "helix",
+    "task",
+    "list",
+    "--output",
+    "json"
+  ],
+  "expect": [
+    {
+      "idea_ref": "idea-1",
+      "title": "Synthetic idea A"
+    },
+    {
+      "idea_ref": "idea-2",
+      "title": "Synthetic idea B"
+    }
+  ],
+  "kwargs": {},
+  "note": "Hand-written in the JSON shapes HelixConnector parses (as in test_helix_connector.py), not captured from the CLI. Replace it with a real read-only recording when the connector's command changes.",
+  "raw": {
+    "tasks": [
+      {
+        "idea_ref": "idea-1",
+        "title": "Synthetic idea A"
+      },
+      {
+        "idea_ref": "idea-2",
+        "title": "Synthetic idea B"
+      },
+      {
+        "idea_ref": "idea-3",
+        "title": "Synthetic idea C"
+      }
+    ]
+  },
+  "returncode": 0
+}

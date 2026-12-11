@@ -1,0 +1,62 @@
+{
+  "args": [
+    "task-1"
+  ],
+  "capability": "eval_results",
+  "command": [
+    "helix",
+    "task",
+    "checks",
+    "--output",
+    "json"
+  ],
+  "expect": [
+    {
+      "attempts": 4,
+      "blocked": 0,
+      "errors": 0,
+      "fails": 3,
+      "model_class": "opus",
+      "passes": 1,
+      "stage": "frontier",
+      "variant": ""
+    },
+    {
+      "attempts": 4,
+      "blocked": 0,
+      "errors": 1,
+      "fails": 3,
+      "model_class": "haiku",
+      "passes": 0,
+      "stage": "cheap",
+      "variant": ""
+    }
+  ],
+  "kwargs": {},
+  "note": "Hand-written in the JSON shapes HelixConnector parses (as in test_helix_connector.py), not captured from the CLI. Replace it with a real read-only recording when the connector's command changes.",
+  "raw": {
+    "evaluation": [
+      {
+        "attempts": 4,
+        "fails": 3,
+        "model": "opus",
+        "passes": 1,
+        "stage": "frontier"
+      },
+      {
+        "attempts": 4,
+        "errors": 1,
+        "fails": 3,
+        "model_class": "haiku",
+        "passes": 0,
+        "stage": "cheap"
+      },
+      {
+        "attempts": 2,
+        "model": "luna",
+        "stage": ""
+      }
+    ]
+  },
+  "returncode": 0
+}

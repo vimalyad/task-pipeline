@@ -1,0 +1,40 @@
+{
+  "args": [
+    "task-1"
+  ],
+  "capability": "feedback",
+  "command": [
+    "helix",
+    "task",
+    "checks",
+    "--output",
+    "json"
+  ],
+  "expect": [
+    {
+      "source": "reviewer",
+      "text": "The clip does not show the failing state",
+      "who_can_act": "human"
+    },
+    {
+      "source": "helix",
+      "text": "Name the media file after the issue",
+      "who_can_act": "human"
+    }
+  ],
+  "kwargs": {},
+  "note": "Hand-written in the JSON shapes HelixConnector parses (as in test_helix_connector.py), not captured from the CLI. Replace it with a real read-only recording when the connector's command changes.",
+  "raw": {
+    "feedback": [
+      {
+        "source": "reviewer",
+        "text": "The clip does not show the failing state"
+      },
+      "Name the media file after the issue",
+      {
+        "nope": 1
+      }
+    ]
+  },
+  "returncode": 0
+}
