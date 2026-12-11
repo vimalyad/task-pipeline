@@ -73,3 +73,9 @@ def test_preflight_requires_media_by_default(tmp_path):
     rep = qc.preflight(tmp_path, runner=lambda cmd: type("P", (), {"returncode": 0, "stdout": "{}", "stderr": ""})())
     assert "media" in rep and rep["media"]["ok"] is False
     assert rep["ready"] is False
+
+
+def test_the_template_placeholder_must_go_once_media_is_in(tmp_path):
+    _media(tmp_path, "bug.png")
+    (tmp_path / "environment" / "media" / ".template-placeholder").touch()
+    assert any(".template-placeholder" in p for p in media.media_problems(tmp_path))

@@ -1,0 +1,20 @@
+{
+ "ok": true,
+ "code": "OK",
+ "message": "synthetic task status",
+ "data": {
+  "access": "owner",
+  "conflicts": 0,
+  "folder": "/home/user/tasks/swe_multimodal/tasks/demo-task",
+  "kept_aside": [],
+  "local_changes": 1,
+  "next": "synthetic next step",
+  "refused": [],
+  "relinked": false,
+  "remote": {
+   "changes": 1,
+   "known": true
+  },
+  "upload_blocked": null
+ }
+}

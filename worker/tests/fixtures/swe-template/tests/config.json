@@ -1,0 +1,8 @@
+{
+  "before_repo_set_cmd": "",
+  "protected_paths": [],
+  "fail_to_pass": [],
+  "pass_to_pass": [],
+  "test_cmd": [],
+  "log_parser": "parse_log_pytest"
+}

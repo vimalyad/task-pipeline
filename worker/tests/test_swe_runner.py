@@ -1,13 +1,13 @@
-"""Tests for swe.runner: the docker test runner (compute_ids) and the rv oracle runner, with fakes."""
+"""Tests for swe.runner (the grading-harness test runner and the Harbor oracle) and swe.harness, with fakes."""
 import json
+import subprocess
 from pathlib import Path
 
+import pytest
+
+from pipeline_worker.swe import harness as swe_harness
 from pipeline_worker.swe import runner as swe_runner
-
-
-class Proc:
-    def __init__(self, returncode=0, stdout="", stderr=""):
-        self.returncode, self.stdout, self.stderr = returncode, stdout, stderr
+from pipeline_worker.swe.harness import HarnessRun
 
 
 def _task(tmp_path, cmds=None):
@@ -19,100 +19,137 @@ def _task(tmp_path, cmds=None):
     (t / "tests" / "config.json").write_text(json.dumps(
         {"test_cmd": cmds if cmds is not None else ["python -m pytest -v tests/"]}))
     (t / "tests" / "test_patch.diff").write_text("diff\n")
-    (t / "solution" / "gold_patch.diff").write_text("diff\n")
+    (t / "solution" / "gold_patch.diff").write_text("GOLD\n")
     return t
 
 
-def test_test_runner_builds_once_and_runs_both_states(tmp_path):
+def _fakes(statuses=None):
+    calls = {"build": 0, "runs": []}
+
+    def build(task_dir, log_dir):
+        calls["build"] += 1
+        return {"tag": "helix-local/demo:latest"}
+
+    def harness(task_dir, image, model_patch, config, out_dir, label):
+        calls["runs"].append((image, model_patch, config, label))
+        return HarnessRun(label, dict(statuses or {"a": "PASSED"}))
+    return build, harness, calls
+
+
+def test_runner_builds_once_and_runs_base_then_gold(tmp_path):
     t = _task(tmp_path)
-    calls = []
-    def run(cmd, **kw):
-        calls.append(cmd)
-        if cmd[:2] == ["docker", "build"]:
-            return Proc(0, stdout="sha256:abc\n")
-        return Proc(0, stdout="2 passed, 1 failed\n")
-    run_tests = swe_runner.make_docker_test_runner(t, run=run)
-
-    base = run_tests(False)
-    gold = run_tests(True)
-    assert "passed" in base and "passed" in gold
-    # image built exactly once
-    assert sum(1 for c in calls if c[:2] == ["docker", "build"]) == 1
-    # two docker runs
-    runs = [c for c in calls if c[:2] == ["docker", "run"]]
-    assert len(runs) == 2
-    # base script applies only the test patch; gold applies gold too
-    base_script = runs[0][-1]
-    gold_script = runs[1][-1]
-    assert "test_patch.diff" in base_script and "gold_patch.diff" not in base_script
-    assert "test_patch.diff" in gold_script and "gold_patch.diff" in gold_script
-    assert "cd /app" in base_script
+    build, harness, calls = _fakes({"t::a": "PASSED"})
+    run_tests = swe_runner.make_harness_runner(t, work_dir=tmp_path / "w", build=build, harness=harness)
+    assert run_tests(False) == {"t::a": "PASSED"}
+    run_tests(True)
+    assert calls["build"] == 1
+    (base_img, base_patch, base_cfg, base_label), (_, gold_patch, _, gold_label) = calls["runs"]
+    assert base_img == "helix-local/demo:latest" and base_patch == "" and gold_patch == "GOLD\n"
+    assert base_label.startswith("base") and gold_label.startswith("gold")
+    assert base_cfg["test_cmd"] == ["python -m pytest -v tests/"]
 
 
-def test_test_runner_mounts_tests_and_solution(tmp_path):
+def test_runner_rebuilds_when_the_dockerfile_changes(tmp_path):
     t = _task(tmp_path)
-    runs = []
-    def run(cmd, **kw):
-        if cmd[:2] == ["docker", "run"]:
-            runs.append(cmd)
-        return Proc(0, stdout="ok")
-    swe_runner.make_docker_test_runner(t, run=run)(True)
-    flat = " ".join(runs[0])
-    assert "/t_tests:ro" in flat and "/t_solution:ro" in flat
+    build, harness, calls = _fakes()
+    run_tests = swe_runner.make_harness_runner(t, work_dir=tmp_path / "w", build=build, harness=harness)
+    run_tests(False)
+    (t / "environment" / "Dockerfile").write_text("FROM python:3.12\nRUN pip install x\n")
+    run_tests(True)
+    assert calls["build"] == 2
 
 
-def test_test_runner_raises_on_build_failure(tmp_path):
+def test_runner_reads_the_test_command_on_every_run(tmp_path):
+    t = _task(tmp_path, cmds=["pytest tests/a.py"])
+    build, harness, calls = _fakes()
+    run_tests = swe_runner.make_harness_runner(t, work_dir=tmp_path / "w", build=build, harness=harness)
+    run_tests(False)
+    (t / "tests" / "config.json").write_text(json.dumps({"test_cmd": ["pytest tests/a.py tests/b.py"]}))
+    run_tests(False)
+    assert calls["runs"][1][2]["test_cmd"] == ["pytest tests/a.py tests/b.py"]
+
+
+def test_runner_raises_on_build_failure(tmp_path):
     t = _task(tmp_path)
-    def run(cmd, **kw):
-        return Proc(1, stderr="no space left") if cmd[:2] == ["docker", "build"] else Proc(0)
-    try:
-        swe_runner.make_docker_test_runner(t, run=run)(False)
-        assert False, "expected RuntimeError"
-    except RuntimeError as e:
-        assert "docker build failed" in str(e)
 
-
-def test_test_runner_combines_multiple_commands(tmp_path):
-    t = _task(tmp_path, cmds=["pytest tests/a.py", "pytest tests/b.py"])
-    seen = {}
-    def run(cmd, **kw):
-        if cmd[:2] == ["docker", "run"]:
-            seen["script"] = cmd[-1]
-        return Proc(0, stdout="out")
-    swe_runner.make_docker_test_runner(t, run=run)(False)
-    assert "pytest tests/a.py" in seen["script"] and "pytest tests/b.py" in seen["script"]
+    def build(task_dir, log_dir):
+        raise RuntimeError("docker build failed: no space left")
+    with pytest.raises(RuntimeError, match="docker build failed"):
+        swe_runner.make_harness_runner(t, work_dir=tmp_path / "w", build=build, harness=lambda *a: None)(False)
 
 
 def test_runner_raises_when_no_test_cmd(tmp_path):
     t = _task(tmp_path, cmds=[])
-    try:
-        swe_runner.make_docker_test_runner(t, run=lambda *a, **k: Proc(0))(False)
-        assert False, "expected RuntimeError"
-    except RuntimeError as e:
-        assert "no test_cmd" in str(e)
+    build, harness, _ = _fakes()
+    with pytest.raises(RuntimeError, match="no test_cmd"):
+        swe_runner.make_harness_runner(t, build=build, harness=harness)(False)
+
+
+def test_runner_raises_when_the_harness_parsed_nothing(tmp_path):
+    t = _task(tmp_path)
+    build, _, _ = _fakes()
+
+    def harness(*a):
+        return HarnessRun("base-1", {}, error="the harness wrote no results.json")
+    with pytest.raises(RuntimeError, match="no results.json"):
+        swe_runner.make_harness_runner(t, work_dir=tmp_path / "w", build=build, harness=harness)(False)
 
 
 def test_make_test_runner_adapter_signature(tmp_path):
     t = _task(tmp_path)
-    rt = swe_runner.make_test_runner({"source": "x"}, t)
-    assert callable(rt)
+    assert callable(swe_runner.make_test_runner({"source": "x", "work_dir": tmp_path / "w"}, t))
 
 
-def test_rv_oracle_maps_pass(tmp_path):
+def test_harness_runs_with_no_network_and_the_platform_limits(tmp_path, monkeypatch):
     t = _task(tmp_path)
-    out = swe_runner.rv_oracle(t, runner=lambda cmd, **kw: Proc(0))
-    assert out["ok"] is True and "exit 0" in out["detail"]
+    seen = {}
+
+    def fake_run(argv, **kw):
+        seen["argv"] = argv
+        logs = Path(argv[argv.index("-v", argv.index("-v") + 1) + 1].split(":")[0])
+        (logs / "verifier" / "results.json").write_text(json.dumps({"tests": [{"name": "t::a", "status": "PASSED"}]}))
+        return subprocess.CompletedProcess(argv, 0, "", "")
+    monkeypatch.setattr(swe_harness, "run", fake_run)
+    hr = swe_harness.run_harness(t, "img:1", "", {"test_cmd": ["pytest"]}, tmp_path / "runs", "base")
+    argv = seen["argv"]
+    assert argv[argv.index("--network") + 1] == "none" and "--cpus=1" in argv and "--memory=12g" in argv
+    assert any(a.endswith(":/tests:ro") for a in argv)
+    assert hr.statuses == {"t::a": "PASSED"} and not hr.error
 
 
-def test_rv_oracle_maps_fail(tmp_path):
+def _oracle_run(reward, tmp_path):
+    def run(argv, **kw):
+        job = argv[-1] if argv[0] != "sg" else argv[-1].split()[-1]
+        trial = Path(kw["cwd"]) / job / "task__abc"
+        trial.mkdir(parents=True)
+        (trial / "result.json").write_text(json.dumps({"verifier_result": {"rewards": {"reward": reward}}}))
+        return subprocess.CompletedProcess(argv, 0, "", "")
+    return run
+
+
+def test_oracle_maps_pass(tmp_path):
     t = _task(tmp_path)
-    out = swe_runner.rv_oracle(t, runner=lambda cmd, **kw: Proc(1))
+    out = swe_runner.oracle(t, jobs_dir=tmp_path / "jobs", run=_oracle_run(1.0, tmp_path))
+    assert out["ok"] is True and "reward 1.0" in out["detail"]
+
+
+def test_oracle_maps_fail(tmp_path):
+    t = _task(tmp_path)
+    out = swe_runner.oracle(t, jobs_dir=tmp_path / "jobs", run=_oracle_run(0.0, tmp_path))
     assert out["ok"] is False
 
 
-def test_rv_oracle_maps_missing_rv(tmp_path):
+def test_oracle_maps_missing_harbor(tmp_path):
     t = _task(tmp_path)
-    def boom(cmd, **kw):
-        raise FileNotFoundError("rv")
-    out = swe_runner.rv_oracle(t, runner=boom)
+
+    def boom(argv, **kw):
+        raise FileNotFoundError("harbor")
+    out = swe_runner.oracle(t, jobs_dir=tmp_path / "jobs", run=boom)
     assert out["ok"] is False and "not found" in out["detail"].lower()
+
+
+def test_oracle_without_a_trial_is_not_a_pass(tmp_path):
+    t = _task(tmp_path)
+    out = swe_runner.oracle(t, jobs_dir=tmp_path / "jobs",
+                            run=lambda argv, **kw: subprocess.CompletedProcess(argv, 1, "", "image build failed"))
+    assert out["ok"] is False and "no trial" in out["detail"]

@@ -39,20 +39,21 @@ def test_adapter_raises_on_failure_with_no_text(tmp_path):
         assert "failed" in str(e)
 
 
-def test_adapter_feeds_drafter(tmp_path):
-    # the adapter output is what drafter.draft_instruction writes to dev/ (labelled), never instruction.md
-    from pipeline_worker.swe import drafter
+def test_adapter_feeds_the_study_drafts(tmp_path):
+    # the adapter output becomes a labelled study draft outside the task, never instruction.md
+    from pipeline_worker.platforms import load_profile
+    from pipeline_worker.swe import study
     task = tmp_path / "task"
     (task / "tests").mkdir(parents=True)
     (task / "environment").mkdir()
-    (task / "task.toml").write_text('title = "x"\n')
+    (task / "task.toml").write_text('[metadata]\ninstance_id = "demo-agent"\n')
     (task / "tests" / "config.json").write_text('{"fail_to_pass": ["a::b"], "pass_to_pass": []}')
 
     async def fake_run(role, fid, v, prompt, cwd, *, ctx=None, mounts=None):
         (Path(cwd) / swe_agent.OUT_NAME).write_text("DRAFTED BODY")
         return {"ok": True, "engine": "codex", "model": "gpt"}
     ag = swe_agent.drafting_agent("fam", 1, work_dir=tmp_path / "work", runner=fake_run)
-    res = drafter.draft_instruction(task, agent=ag)
-    draft = (task / "dev" / "INSTRUCTION_DRAFT.md").read_text()
-    assert "DRAFTED BODY" in draft
-    assert not (task / "instruction.md").exists()  # never written by the drafter
+    res = study.draft_instruction(task, agent=ag, profile=load_profile("helix-swe-multimodal"))
+    draft = Path(res["draft"])
+    assert "DRAFTED BODY" in draft.read_text() and not str(draft).startswith(str(task))
+    assert not (task / "instruction.md").exists()
