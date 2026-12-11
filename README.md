@@ -613,8 +613,12 @@ API: `GET /api/notifications?unread=1&limit=50`, `POST /api/notifications/{id}/r
 - Emit never fails a workflow: event ids are deterministic per workflow step, failed emits are kept and retried with the next emit, and
   the worker spool keeps order (new events queue behind spooled ones; atomic rewrite). AnalyzeStage is best-effort (heartbeats,
   non-blocking calls, deterministic finding ids) and never blocks a family.
-- `CleanupFamily` runs on finish and drop; a sweeper runs every `[harbor] sweep_every_min`. Both delete only Daytona sandboxes whose
-  `harbor.session_id` names a trial in our job folders, and snapshots whose names appear in our trial logs (all pages listed).
+- Every sandbox Harbor creates for us carries our `task-pipeline.*` labels and an explicit auto-stop
+  (`[harbor] sandbox_auto_stop_min`) and TTL (`[harbor] sandbox_ttl_min`), so a dead worker's sandboxes go away by themselves.
+  `CleanupFamily` runs on finish and drop; a sweeper runs every `[harbor] sweep_every_min`. Both find sandboxes only by a
+  server-side label filter (with `includeErroredDeleted`), treat any non-2xx listing as an error, record failed deletes
+  (`family.cleaned`, `sweeper.cleaned`) and retry them; snapshots are deleted by the names in our trial logs (all pages
+  listed). The label convention for any code that starts sandboxes is in `docs/daytona-sandboxes.md`.
 
 ## Dry run (zero spend)
 `pipeline dryrun [scenario ...]` (or `cd worker && uv run python ../bin/dryrun.py`) runs end to end through the real API, Temporal,
