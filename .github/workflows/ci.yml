@@ -35,6 +35,8 @@ jobs:
           cache-dependency-glob: uv.lock
           cache-suffix: worker
       - run: uv sync --locked
+      - name: Create scratch worker data directory
+        run: sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0755 /home/coder/pipeline/data
       - name: pytest
         run: uv run --no-sync --with 'pytest>=9,<10' python -m pytest tests -q -rs
 
