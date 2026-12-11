@@ -1,7 +1,7 @@
 import { lazy, ReactNode, Suspense, useEffect, useState } from "react";
 import { Link, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { Command } from "cmdk";
-import { Boxes, FileText, FolderOpen, GanttChart, GraduationCap, LayoutList, ListOrdered, Menu, Pause, Play, Receipt, Search, Settings, StickyNote, Telescope } from "lucide-react";
+import { Boxes, ClipboardList, FileText, FolderOpen, GanttChart, GraduationCap, LayoutList, ListOrdered, Menu, Pause, Play, Receipt, Search, Settings, StickyNote, Telescope } from "lucide-react";
 import { api, familyLink, fmtTime, relTime, Row, toMs, usd } from "@/lib/api";
 import { holdsOf, isDryRun, statusLabel } from "@/lib/glossary";
 import { useNow, useStreamState } from "@/lib/live";
@@ -24,9 +24,11 @@ const Costs = lazy(() => import("@/pages/costs"));
 const Files = lazy(() => import("@/pages/files"));
 const Lessons = lazy(() => import("@/pages/lessons"));
 const Publish = lazy(() => import("@/pages/publish"));
+const Desk = lazy(() => import("@/pages/desk"));
 
 const NAV: { to: string; label: string; icon: typeof LayoutList }[] = [
   { to: "/", label: "Overview", icon: LayoutList },
+  { to: "/desk", label: "Desk", icon: ClipboardList },
   { to: "/families", label: "Tasks", icon: GanttChart },
   { to: "/publish", label: "Publish", icon: FileText },
   { to: "/queue", label: "Up next", icon: ListOrdered },
@@ -383,6 +385,7 @@ export function Shell() {
             <Route path="/costs" element={<Costs />} />
             <Route path="/files" element={<Files />} />
             <Route path="/publish" element={<Publish />} />
+            <Route path="/desk" element={<Desk />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
         </Suspense>

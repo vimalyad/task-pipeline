@@ -5,15 +5,21 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.sql.Timestamp;
 import java.time.OffsetDateTime;
 import java.util.*;
+import java.util.regex.Pattern;
 
 /** Single writer for Postgres: appends every event, then updates the projections it affects. */
 @Service
 public class EventStore {
     /** Transaction-scoped advisory lock that serialises approach_queue projections (positions stay contiguous). */
     private static final long QUEUE_PROJECTION_LOCK = 727_001L;
+    /** Desk item sources: a family, a swe build or a platform. */
+    public static final Pattern DESK_SOURCE = Pattern.compile("^(family|swe|platform):\\S{1,200}$");
+    public static final List<String> DESK_STATUSES = List.of("open", "approved", "done", "dismissed");
     private final JdbcTemplate jdbc;
     private final ObjectMapper om;
 
@@ -380,9 +386,82 @@ public class EventStore {
                         id, t, fam, ver, intOrNull(p.get("from_version")), p.get("path"), p.get("old_sha256"), p.get("new_sha256"),
                         p.get("note"), p.get("actor"), Boolean.TRUE.equals(p.get("created_version")), p.get("warning"), json(d));
             }
+            // ---------------------------------------------------------- desk (what a person must do)
+            case "desk.item.created" -> projectDeskCreated(id, fam, p, t);
+            case "desk.item.resolved" -> projectDeskResolved(p, t);
             default -> { }
         }
         return true;
+    }
+
+    private static String clip(String s, int n) {
+        return s.length() > n ? s.substring(0, n) : s;
+    }
+
+    /** The key that makes one desk item per (source, kind, target), whatever their length. */
+    public static String deskKey(String source, String kind, String target) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(md.digest((source + "\0" + kind + "\0" + target).getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception e) { throw new IllegalStateException(e); }
+    }
+
+    private static Map<String, Object> deskStep(String status, Timestamp t, String actor, String note) {
+        Map<String, Object> h = new LinkedHashMap<>();
+        h.put("status", status); h.put("at", t.toInstant().toString()); h.put("actor", actor); h.put("note", note);
+        return h;
+    }
+
+    /**
+     * One item per (source, kind, target). A repeat changes nothing, except that reopen=true opens a done item again
+     * (an approved action that already ran is asked for again). A malformed payload is skipped, never thrown, so one bad
+     * event cannot stall the consumer.
+     */
+    @SuppressWarnings("unchecked")
+    private void projectDeskCreated(String eventId, String fam, Map<String, Object> p, Timestamp t) {
+        String source = clip(str(p.get("source")).trim(), 300);
+        String kind = clip(str(p.get("kind")).trim(), 200);
+        String target = clip(str(p.get("target")).trim(), 2000);
+        if (!DESK_SOURCE.matcher(source).matches() || kind.isEmpty() || target.isEmpty()) return;
+        String family = fam != null && !fam.isBlank() ? fam : source.startsWith("family:") ? source.substring(7) : null;
+        Map<String, Object> details = p.get("details") instanceof Map<?, ?> m ? (Map<String, Object>) m : Map.of();
+        boolean reopen = Boolean.TRUE.equals(p.get("reopen"));
+        String by = clip(p.get("actor") == null ? "pipeline" : str(p.get("actor")), 200);
+        jdbc.update("""
+                insert into desk_items(id, dkey, source, kind, target, family_id, evidence, details, status, created_at, created_by,
+                  history, updated_at)
+                values (?::uuid, ?, ?, ?, ?, ?, ?, ?::jsonb, 'open', ?, ?, jsonb_build_array(?::jsonb), ?)
+                on conflict (dkey) do update set status='open', evidence=excluded.evidence, details=excluded.details,
+                  family_id=coalesce(excluded.family_id, desk_items.family_id), created_at=excluded.created_at,
+                  created_by=excluded.created_by, resolved_at=null, actor=null, note=null,
+                  history=desk_items.history || excluded.history, updated_at=excluded.updated_at
+                where desk_items.status='done' and cast(? as boolean)""",
+                eventId, deskKey(source, kind, target), source, kind, target, family, clip(str(p.get("evidence")), 4000),
+                json(details), t, by, json(deskStep("open", t, by, reopen ? "asked for again" : "asked for")), t, reopen);
+    }
+
+    /**
+     * A person, or the pipeline once an approved action ran, resolves an item. Allowed: open to approved (approval
+     * requests only), done or dismissed; approved to done or dismissed; done or dismissed back to open. Anything else is
+     * ignored.
+     */
+    private void projectDeskResolved(Map<String, Object> p, Timestamp t) {
+        String did = str(p.get("id")).trim();
+        String to = str(p.get("status")).trim();
+        if (!DESK_STATUSES.contains(to)) return;
+        try { UUID.fromString(did); } catch (Exception e) { return; }
+        String actor = clip(p.get("actor") == null ? "pipeline" : str(p.get("actor")), 200);
+        String note = clip(str(p.get("note")), 2000);
+        boolean reopen = "open".equals(to);
+        jdbc.update("""
+                update desk_items set status=?, note=?, actor=?, resolved_at=?, updated_at=?,
+                  history = history || jsonb_build_array(?::jsonb)
+                where id=?::uuid and (
+                  (status='open' and ? in ('approved', 'done', 'dismissed') and (? <> 'approved' or kind like 'approve:%'))
+                  or (status='approved' and ? in ('done', 'dismissed'))
+                  or (status in ('done', 'dismissed') and ? = 'open'))""",
+                to, note.isEmpty() ? null : note, reopen ? null : actor, reopen ? null : t, t,
+                json(deskStep(to, t, actor, note)), did, to, to, to, to);
     }
 
     private String jsonList(Object o) {

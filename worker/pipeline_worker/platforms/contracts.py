@@ -70,6 +70,11 @@ class Outcome:
         return self.desk_item is None
 
 
+def target_of(capability: Capability | str, args: tuple, target: str = "") -> str:
+    """What a call is about, as its desk item names it: the given target, else the first argument, else the capability."""
+    return target or (str(args[0]) if args else Capability(capability).value)
+
+
 def call(connector: Connector, capability: Capability | str, *args: Any, actions: Mapping[str, str] | None = None,
          approved: bool = False, target: str = "", evidence: str = "", **kwargs: Any) -> Outcome:
     """Runs one platform action, or returns the desk item a person must handle instead.
@@ -81,7 +86,7 @@ def call(connector: Connector, capability: Capability | str, *args: Any, actions
     mode = (actions or {}).get(cap.value, "auto")
     if mode not in ACTION_MODES:
         raise ValueError(f"action mode for {cap} must be one of {ACTION_MODES}, got {mode!r}")
-    where = target or (str(args[0]) if args else cap.value)
+    where = target_of(cap, args, target)
     details = {"args": [str(a) for a in args], "kwargs": {k: str(v) for k, v in kwargs.items()}}
     if mode == "human":
         return Outcome(cap, desk_item=DeskItem(f"action:{cap}", where, evidence or
