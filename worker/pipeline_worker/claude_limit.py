@@ -165,7 +165,8 @@ def probe_due(scope: str, st: dict | None = None) -> bool:
 async def _probe_real() -> tuple[bool, str]:
     """One tiny `claude -p` with Haiku (prompt on stdin, no tools). ok = Claude answered without an error or a limit."""
     from .agents import LIMIT_RE, CLAUDE_RATE_RE
-    env = dict(os.environ)
+    from . import gateway
+    env = gateway.scrub(dict(os.environ))   # the probe asks the subscription, never the gateway
     env["HOME"] = "/home/coder"
     env["PATH"] = "/home/coder/.local/bin:/opt/pipeline-tools/node/bin:/home/coder/.npm-global/bin:" + env.get("PATH", "")
     env["CLAUDE_CODE_OAUTH_TOKEN"] = SECRETS.get("CLAUDE_CODE_OAUTH_TOKEN", "")

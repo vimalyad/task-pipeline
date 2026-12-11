@@ -9,9 +9,11 @@ Rules (enforced after the model, whatever it returns):
 - the pasted text is untrusted data: it is fenced in the prompt, the model is told to ignore instructions inside it, and the
   output is validated against the text.
 
-Engine: [stages.parse] (default api gpt-5.4-mini on BetterRate) with a budget reservation; engine "none" or dry-run families
-(mock) use the deterministic rules below only. Usage: JSON on stdin {family_id, text, mock, stage}; one JSON line on stdout.
-The call is archived as data/store/agents/<fid>/parse-v0-<stamp>-api.jsonl (+ .prompt.md) and emits agent.finished / cost.recorded.
+Engine: [stages.parse] (default api gpt-5.4-mini on BetterRate) with a budget reservation; with provider "gateway" the call goes
+through the gateway with the `anthropic` SDK (no reservation: not BetterRate spend). Engine "none" or dry-run families (mock) use the
+deterministic rules below only. Usage: JSON on stdin {family_id, text, mock, stage}; one JSON line on stdout.
+The call is archived as data/store/agents/<fid>/parse-v0-<stamp>-api.jsonl (-api-gateway.jsonl through the gateway; + .prompt.md)
+and emits agent.finished / cost.recorded.
 """
 import json
 import re
@@ -224,6 +226,39 @@ def _ask_model(fid: str, text: str, model: str, timeout_s: float) -> tuple[dict 
     return (raw if ok else None), meta
 
 
+def _ask_gateway(fid: str, text: str, model: str, timeout_s: float, effort) -> tuple[dict | None, dict]:
+    from .agents import save_prompt
+    from .config import STORE
+    from .events import emit
+    from .qc import extract_report
+    from . import gateway
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+    out = STORE / "agents" / fid / f"parse-v0-{stamp}-api-gateway.jsonl"
+    user = f"<<<REALM_TEXT\n{text}\nREALM_TEXT>>>\nReturn the JSON object only."
+    save_prompt(out, SYSTEM + "\n\n" + user, role="parse", engine="api", model=model, family_id=fid, provider="gateway")
+    usd, ok, raw, t0 = 0.0, False, None, time.time()
+    meta = {"model": model, "provider": "gateway"}
+    try:
+        r = gateway.complete(user, model=model, system=SYSTEM, effort=effort or "low", timeout_s=timeout_s, transcript=out)
+        usd = gateway.cost_usd(model, r.tokens_in, r.tokens_out)
+        emit("cost.recorded", fid, None, provider="gateway", model=model, kind="agent:parse", usd=round(usd, 6),
+             tokens_in=r.tokens_in, tokens_out=r.tokens_out, billed=False)
+        raw = extract_report(r.text, key="runs") or extract_report(r.text, key="qc") or extract_report(r.text, key="points")
+        if raw is None:
+            try:
+                raw = json.loads(r.text)
+            except ValueError:
+                raw = None
+        ok = isinstance(raw, dict)
+    except gateway.CallFailed as e:
+        meta["error"] = f"gateway {e.kind}"
+    finally:
+        emit("agent.finished", fid, None, role="parse", ok=ok, engine="api", provider="gateway", model=model, stage="parse",
+             transcript=str(out), duration_s=int(time.time() - t0), mock=False, result_tail="", limit_hit=False)
+    meta.update({"usd": round(usd, 6), "transcript": str(out)})
+    return (raw if ok else None), meta
+
+
 def parse(inp: dict) -> dict:
     text = str(inp.get("text") or "")
     fid = str(inp.get("family_id") or "")
@@ -236,7 +271,10 @@ def parse(inp: dict) -> dict:
         return {"suggestion": sug, "method": "mock" if inp.get("mock") else "rules", "model": None, "dropped": dropped,
                 "note": "suggestion only: nothing was saved; rationales are never suggested"}
     try:
-        raw, meta = _ask_model(fid, text, model, float(stage.get("timeout_min") or 2) * 60)
+        if engine == "api" and str(stage.get("provider") or "").strip().lower() == "gateway":
+            raw, meta = _ask_gateway(fid, text, model, float(stage.get("timeout_min") or 2) * 60, stage.get("effort"))
+        else:
+            raw, meta = _ask_model(fid, text, model, float(stage.get("timeout_min") or 2) * 60)
     except Exception as e:
         if type(e).__name__ == "ApplicationError" and "budget" in str(e).lower():
             return {"error": str(e), "kind": "budget"}

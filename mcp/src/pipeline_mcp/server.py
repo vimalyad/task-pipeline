@@ -23,9 +23,11 @@ HOLD_KINDS = ("user", "error", "budget", "qc", "instruction", "usage_limit")
 STAGES = ("design", "build", "revise", "repair", "qc", "scout", "analyze", "parse", "instruction")
 INSTRUCTION_MODES = ("ai_draft", "human")
 API_ONLY = {"parse"}
-STAGE_FIELDS = {"engine", "model", "fallback", "timeout_min", "effort"}
+STAGE_FIELDS = {"engine", "model", "fallback", "timeout_min", "effort", "provider"}
 ENGINES = ("claude", "codex", "api", "none")
-BETTERRATE_ONLY = {"revise", "repair", "qc"}
+BETTERRATE_ONLY = {"revise", "repair", "qc"}   # never the subscription: codex, or claude with provider gateway
+PROVIDERS = ("", "default", "gateway")
+GATEWAY_ENGINES = ("claude", "api")
 MODES = ("until_target", "always")
 EFFORTS = {"minimal", "low", "medium", "high", "xhigh"}
 STEER_ACTIONS = ("harden", "soften", "repair", "reword")
@@ -1498,19 +1500,32 @@ def _validate_stages(merged: dict, rounds: Any, mode: Any) -> list[str]:
         eng = str(s.get("engine"))
         if eng not in ENGINES:
             problems.append(f"stages.{name}.engine must be one of {list(ENGINES)}")
+        prov = str(s.get("provider") or "").strip().lower()
+        gw = prov == "gateway"
+        if prov not in PROVIDERS:
+            problems.append(f"stages.{name}.provider must be one of {list(PROVIDERS)}")
+        if gw and eng not in GATEWAY_ENGINES:
+            problems.append(f"stages.{name}: provider gateway runs only the claude and api engines")
         if eng != "none" and not str(s.get("model") or "").strip():
             problems.append(f"stages.{name}.model must be non-empty")
+        if gw and str(s.get("model") or "").strip().startswith("gpt-"):
+            problems.append(f"stages.{name}: the gateway runs claude-* models only")
         fb = s.get("fallback")
         if fb is not None and not isinstance(fb, list):
             problems.append(f"stages.{name}.fallback must be a list")
         for f in fb if isinstance(fb, list) else []:
-            fe = str(f).split(":", 1)[0]
+            fe, _, fp = str(f).split(":", 1)[0].partition("@")
+            fp = fp.strip().lower()
             if fe not in ENGINES or fe == "none":
-                problems.append(f"stages.{name}.fallback entry {f!r} must be engine or engine:model")
-            if name in BETTERRATE_ONLY and fe == "claude":
-                problems.append(f"stages.{name} runs only on BetterRate: no claude fallback")
-        if name in BETTERRATE_ONLY and eng != "codex":
-            problems.append(f"stages.{name} runs only on BetterRate: engine must be codex")
+                problems.append(f"stages.{name}.fallback entry {f!r} must be engine, engine:model or engine@gateway[:model]")
+            if fp not in PROVIDERS:
+                problems.append(f"stages.{name}.fallback entry {f!r}: provider must be one of {list(PROVIDERS)}")
+            if fp == "gateway" and fe not in GATEWAY_ENGINES:
+                problems.append(f"stages.{name}.fallback entry {f!r}: the gateway runs only the claude and api engines")
+            if name in BETTERRATE_ONLY and fe == "claude" and fp != "gateway":
+                problems.append(f"stages.{name} never runs on the subscription: a claude fallback must be claude@gateway")
+        if name in BETTERRATE_ONLY and eng != "codex" and not (eng == "claude" and gw):
+            problems.append(f"stages.{name} never runs on the subscription: engine codex, or claude with provider gateway")
         if name in API_ONLY and eng not in ("api", "none"):
             problems.append(f"stages.{name}.engine must be api or none")
         if s.get("timeout_min") is not None:
@@ -1542,10 +1557,11 @@ async def update_stage_settings(ctx: Context, stages: dict[str, dict[str, Any]] 
                                 confirm: bool = False) -> str:
     """Save a new stage-settings version (PUT /api/settings/stages). `stages` is partial: {stage: {field: value}} with
     stages design, build, revise, repair, qc, scout, analyze, parse, instruction and fields engine, model, fallback,
-    timeout_min, effort. hardening_rounds is 1-5; hardening_mode is until_target or always. instruction_mode is ai_draft
+    timeout_min, effort, provider ("" = the engine's usual provider, "gateway" = the model gateway, for the
+    claude and api engines; fallback entries may be claude@gateway[:model]). hardening_rounds is 1-5; hardening_mode is until_target or always. instruction_mode is ai_draft
     (the drafter submits a labelled AI pre-screen draft at each gate) or human (wait for a person); it applies at once.
     Stage changes apply to families started afterwards. claude_limit {enabled, probe_every_min, failover}, health
-    {enabled, every_min, run_cap_usd, day_cap_usd, model} and ladder_effort {luna, haiku, sol, opus} (empty = harness
+    {enabled, every_min, run_cap_usd, day_cap_usd, model, provider} and ladder_effort {luna, haiku, sol, opus} (empty = harness
     default; haiku/opus low..max, luna/sol none..max) are partial and apply at once (ladder_effort to stages that start later).
     Guarded: the dry run shows the exact changes and any validation problems."""
     stages = stages or {}

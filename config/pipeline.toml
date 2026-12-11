@@ -47,9 +47,13 @@ out_per_m = 10.0
 in_per_m = 0.25
 out_per_m = 2.0
 
+[prices."claude-opus-5-5"]   # list price; gateway runs are recorded at this estimate (provider gateway, not billed)
+in_per_m = 4.0
+out_per_m = 20.0
+
 [qc]
 enabled = true           # automated Micro1 QC review before the ladder and on the final version
-model = "gpt-6.1-sol"    # Codex model on BetterRate
+model = "gpt-6.1-sol"    # `codex` model on BetterRate when [stages.qc] runs codex without a model ([stages.qc] decides the engine)
 timeout_min = 45         # per review
 block_on = ["FAIL", "HOLD"]   # these send the version back for a repair build (HOLD only with required fixes)
 human_only_nonblocking = true   # rights-holder grants, hosted/submission-runner runs, blind solves -> human_required, never blocking
@@ -61,69 +65,96 @@ timeout_min = 40         # per scout run (the agent gets what is left after down
 max_sources = 10         # URLs plus files per request
 max_source_mb = 50       # per downloaded or uploaded source
 
-# Per-stage engine and model (snapshotted into each family when it starts; GET/PUT /api/settings/stages saves newer versions).
-# engine: claude | codex | api | none. fallback: ["codex", "codex:<model>", "claude"] (used on a usage limit).
-# revise, repair and qc run ONLY on BetterRate (codex); a blocked budget is a budget hold, never a Claude fallback.
+# The model gateway for the pipeline's own model work: stages with provider = "gateway" below, [lessons] and
+# [health]. Its URL and token are read at run time from env_file (GATEWAY_ANTHROPIC_BASE_URL, GATEWAY_TOKEN) and reach a run
+# only through that run's own secrets or client: never this repo, never the worker's environment. Never used for model trials
+# (Harbor ladder, oracle): harbor_runs strips anything of it from their environment.
+[gateway]
+env_file = "~/.config/evals/gateway.env"
+
+# Per-stage engine and model (snapshotted into each family when it starts; GET/PUT /api/settings/stages saves newer versions,
+# and a saved version replaces these stage tables as a whole: change them through the API once one exists).
+# engine: claude | codex | api | none. provider: "" = the engine's usual one (claude: the subscription; codex, api: BetterRate)
+# or "gateway" (engines claude and api only; claude-* models only). fallback: ["codex", "codex:<model>", "claude",
+# "claude:<model>", "claude@gateway:<model>"], used on a usage limit or when the gateway does not serve a run.
+# revise, repair and qc never run on the subscription: codex on BetterRate, or claude with provider "gateway"
+# (a blocked BetterRate budget is a budget hold, never a subscription fallback).
 [stages.design]
 engine = "claude"
-model = "opus"
-fallback = ["codex:gpt-6.1-sol"]
+provider = "gateway"
+model = "claude-opus-5-5"
+fallback = ["claude:opus", "codex:gpt-6.1-sol"]
 timeout_min = 240
 
 [stages.build]
 engine = "claude"
-model = "opus"
-fallback = ["codex:gpt-6.1-sol"]
+provider = "gateway"
+model = "claude-opus-5-5"
+fallback = ["claude:opus", "codex:gpt-6.1-sol"]
 timeout_min = 240
 
 [stages.revise]
-engine = "codex"
-model = "gpt-6.1-sol"
-fallback = []
+engine = "claude"
+provider = "gateway"
+model = "claude-opus-5-5"
+fallback = ["codex:gpt-6.2-sol"]
 timeout_min = 240
 
 [stages.repair]
-engine = "codex"
-model = "gpt-6.1-sol"
-fallback = []
+engine = "claude"
+provider = "gateway"
+model = "claude-opus-5-5"
+fallback = ["codex:gpt-6.2-sol"]
 timeout_min = 240
 
 [stages.qc]
-engine = "codex"
-model = "gpt-6.1-sol"
-fallback = []
+engine = "claude"
+provider = "gateway"
+model = "claude-opus-5-5"
+fallback = ["codex:gpt-6.1-sol"]
 timeout_min = 45
 
 [stages.scout]
 engine = "claude"
-model = "opus"
-fallback = ["codex:gpt-6.1-sol"]
+provider = "gateway"
+model = "claude-opus-5-5"
+fallback = ["claude:opus", "codex:gpt-6.1-sol"]
 timeout_min = 40
 
 # AI pre-screen draft of instruction.md (only when [pipeline] instruction_mode = "ai_draft"; run by pipeline-instruction-drafter,
 # outside the workflow). The draft is labelled origin ai_draft everywhere; Micro1 requires the human to rewrite it.
 [stages.instruction]
-engine = "codex"
-model = "gpt-6.1-sol"
-fallback = ["claude:opus"]
+engine = "claude"
+provider = "gateway"
+model = "claude-opus-5-5"
+fallback = ["claude:opus", "codex:gpt-6.1-sol"]
 timeout_min = 30
 
+# Trial analysis: one model call per finished trial (engine api; through the gateway, one SDK call, effort low).
 [stages.analyze]
 engine = "api"
-model = "gpt-5.4-mini"
+provider = "gateway"
+model = "claude-opus-5-5"
 fallback = []
 timeout_min = 10
 
-# Micro1 parse helper (POST /api/families/{id}/micro1/parse): one BetterRate API call that turns pasted Realm text into a
-# suggestion (nothing saved). engine: api | none (none = deterministic rules only). Reserves [budget] estimates.parse_run.
+# Micro1 parse helper (POST /api/families/{id}/micro1/parse): one API call that turns pasted Realm text into a suggestion
+# (nothing saved). engine: api | none (none = deterministic rules only). On BetterRate it reserves [budget] estimates.parse_run.
 [stages.parse]
 engine = "api"
-model = "gpt-5.4-mini"
+provider = "gateway"
+model = "claude-opus-5-5"
 fallback = []
 timeout_min = 2
 
 [harbor]
 poll_s = 30              # job folder polling interval
+# Haiku and Opus ladder trials: "subscription" (the default) or "bedrock" (the same models on Amazon
+# Bedrock through Harbor's claude-code agent, so they do not wait for the subscription's usage limit). Credentials:
+# AWS_BEARER_TOKEN_BEDROCK and AWS_REGION in bedrock_env_file, read at run time. Re-read when a ladder stage starts.
+claude_ladder_provider = "subscription"
+bedrock_env_file = "~/.config/publisher/bedrock.env"
+bedrock_models = { haiku = "global.anthropic.claude-haiku-5-5", opus = "global.anthropic.claude-opus-5-5" }
 ladder_effort = { luna = "max", haiku = "max", sol = "max", opus = "max" }
 sweep_every_min = 60     # sandbox/snapshot sweeper (only sandboxes with our task-pipeline.* labels, snapshots named in our trial logs)
 sandbox_auto_stop_min = 30  # Daytona auto-stop of our sandboxes (a stop deletes them); Harbor keeps live ones active every minute
@@ -151,14 +182,17 @@ enabled = true
 probe_every_min = 15
 failover = true
 
-# Health agent (limitfb): pipeline-health.timer fires every 5 minutes; a check runs every every_min. Codex (model, BetterRate,
-# --sandbox workspace-write) diagnoses only when a deterministic check fails; capped per run and per UTC day.
+# Health agent (limitfb): pipeline-health.timer fires every 5 minutes; a check runs every every_min. A model diagnoses only
+# when a deterministic check fails, capped per run and per UTC day: one SDK call through the gateway (provider = "gateway"),
+# or `codex` on BetterRate (--sandbox workspace-write) with provider "". A saved settings version that sets model without
+# provider means BetterRate.
 [health]
 enabled = true
 every_min = 30
 run_cap_usd = 0.5
 day_cap_usd = 8.0
-model = "gpt-6.1-sol"
+provider = "gateway"
+model = "claude-opus-5-5"
 
 [dryrun]
 enabled = false            # internal dry-run API (token in data/dryrun/token) and dry-run-only scheduling while paused
@@ -176,14 +210,16 @@ in_per_m = 1.25
 out_per_m = 10.0
 
 # Lessons build (2026-12-01). The pipeline-lessons.timer tick (every 10 min) turns new QC HOLD/FAIL reports, Micro1 points /
-# results / outcomes and family ends into PROPOSED lessons (a Codex extractor on BetterRate, sandboxed, prompt on stdin);
-# only a human approves them (dashboard Lessons page). Approved lessons go into the agents' prompts and the QC checklist.
-# The same tick marks zero-pass versions as Hard candidates and writes the zero-pass analysis (cheap Codex run).
+# results / outcomes and family ends into PROPOSED lessons (an extractor: one SDK call through the gateway with provider =
+# "gateway", else `codex` on BetterRate, sandboxed, prompt on stdin); only a human approves them (dashboard Lessons page).
+# Approved lessons go into the agents' prompts and the QC checklist. The same tick marks zero-pass versions as Hard candidates
+# and writes the zero-pass analysis (same provider, cheap effort).
 [lessons]
 enabled = true
-model = "gpt-6.2-sol"          # extractor (BetterRate)
+provider = "gateway"               # "" = `codex` on BetterRate (then use gpt-* models below)
+model = "claude-opus-5-5"          # extractor
 effort = "medium"
-zeropass_model = "gpt-6.2-sol" # why every model failed a zero-pass version
+zeropass_model = "claude-opus-5-5" # why every model failed a zero-pass version
 zeropass_effort = "low"
 run_cap_usd = 1.0              # reserved per run
 day_cap_usd = 10.0             # extractor spend per UTC day (the tick skips once reached)

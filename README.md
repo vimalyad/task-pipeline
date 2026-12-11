@@ -33,9 +33,11 @@ After the blue-green switch-over `/home/coder/pipeline` is a read-only release, 
    instruction must state, the data sourcing step, and 2-3 "Reference tasks consulted" with how this task differs). A queue item with
    `resume_from` designs from that partial build instead (see "Resuming a partial build").
 2. **Build v1.** An agent builds the package from real data where possible, writes `dev/INSTRUCTION_FACTS.md` and makes `dev/validate.py` pass. It never writes `instruction.md` (a placeholder stays until a human writes it).
-3. **Validate natively.** There is no model in this step. The structure is checked (also: curl and xz-utils in the agent image, an allowlist network setting in all three `task.toml` phases, no template author or task_id, no contract files, a facts list). The reference and the alternative solvers must pass every hidden case. The wrong and shortcut solvers must each fail at least one. Up to 2 repair rounds are allowed (repair builds run on BetterRate only).
+3. **Validate natively.** There is no model in this step. The structure is checked (also: curl and xz-utils in the agent image, an allowlist network setting in all three `task.toml` phases, no template author or task_id, no contract files, a facts list). The reference and the alternative solvers must pass every hidden case. The wrong and shortcut solvers must each fail at least one. Up to 2 repair rounds are allowed (repair builds never run on the
+   subscription: `codex` on BetterRate, or the `claude` engine through the model gateway; see "Model gateway").
 4. **Oracle on Daytona**, `oracle_runs` times (default 3); every run must pass.
-4b. **QC review.** A strict Micro1 QC review by Codex; blocking findings send the version back for a repair build (see QC review below).
+4b. **QC review.** A strict Micro1 QC review (`[stages.qc]`: `codex` on BetterRate, or `claude` through the model gateway); blocking
+   findings send the version back for a repair build (see QC review below).
 4c. **Human instruction gate.** The family stops at stage `awaiting_instruction` with an `instruction` hold until a human submits that version's `instruction.md` (see "Human instruction gate").
 5. **Ladder, with early stopping:**
    - Luna ×4 and Haiku ×4 run in parallel. Easy requires at most 5 of 8 passes, and at most 3 from each model.
@@ -52,12 +54,15 @@ After the blue-green switch-over `/home/coder/pipeline` is a read-only release, 
      re-read on every trial classification, so a toggle needs no restart). Code: `harbor_runs.classify_trial`, `analyze.py`.
      Dry run: `pipeline dryrun timeout_fail`. Backups: `data/backups/timeout-fail-<stamp>/`. A tier is never decided on fewer decided trials (passes + fails + blocks) than attempts: if a stage stays short, the family gets an `error` hold ("inconclusive"); releasing it runs only the missing trials.
 6. **Findings.** Every trial becomes a finding. A cheap model writes a short analysis, and the raw evidence is always kept.
-7. **Decide.** The tier rules are code. If the target tier is not reached, the family is revised: `harden` if it is too easy, `soften` if no model passed, `reword` if a provider blocked it. A hardening round is: revise (on BetterRate) -> validate -> oracle -> QC -> instruction gate (prefilled with the previous human text) -> ladder -> decide. `[pipeline] hardening_rounds` (default 3, alias of the old `max_revisions`) and `hardening_mode`: `until_target` stops once the target is reached; `always` runs every round and keeps the best version (highest tier, ties to the later draft).
+7. **Decide.** The tier rules are code. If the target tier is not reached, the family is revised: `harden` if it is too easy, `soften` if no model passed, `reword` if a provider blocked it. A hardening round is: revise (`[stages.revise]`, never the subscription) -> validate -> oracle -> QC -> instruction gate (prefilled with the previous human text) -> ladder -> decide. `[pipeline] hardening_rounds` (default 3, alias of the old `max_revisions`) and `hardening_mode`: `until_target` stops once the target is reached; `always` runs every round and keeps the best version (highest tier, ties to the later draft).
 8. **Final.** The family records its best version and tier, runs the final QC, builds the clean package (shims stripped) and runs the oracle on it, then deletes its Daytona sandboxes and every snapshot except the final version's.
 
 ## QC review (Micro1 TerminalCraft)
-A strict automated QC review runs Codex (`[qc] model`, default `gpt-6.1-sol`, on BetterRate) over a scratch copy of the version
-(`--sandbox workspace-write` inside the agent sandbox; the real folder is never touched). It reviews `prompt_quality`, `inputs`, `verifier`
+A strict automated QC review runs the `[stages.qc]` reviewer over a scratch copy of the version, inside the agent sandbox (the real
+folder is never touched): `codex` on BetterRate (`--sandbox workspace-write`; `[qc] model` when the stage names no model), or the
+`claude` engine with `provider = "gateway"` (web tools disabled, so the review works offline like the `codex` one). A gateway review
+the gateway did not serve (unreachable, rejected, rate limited) moves on to the stage's `codex` fallback; the transcript names the
+attempt (`...-claude-gateway.jsonl`, `...-codex.jsonl`) and `qc.completed` records `engine` and `provider`. It reviews `prompt_quality`, `inputs`, `verifier`
 (it probes the assessor and runs `dev/validate.py` itself), `realism`, `scope_fairness`, `task_toml`, `leakage_gameability`, `authorship`
 and `data_sourcing`, checks the package against the reference library's failure patterns and too-easy cards, and ends
 with one JSON report: recommendation `PASS` / `HOLD` / `FAIL` (or `UNPARSED` if no valid JSON came back), per-area verdicts,
@@ -66,7 +71,8 @@ with one JSON report: recommendation `PASS` / `HOLD` / `FAIL` (or `UNPARSED` if 
   required fixes (see `block_on`), sends the version back for a repair build with the fixes as its problems, then validation, the oracle
   and QC run again. This uses the same `max_build_repairs` allowance. When it runs out the family gets a `qc` hold
   (`needs attention: QC ...`); only `POST /api/families/{id}/release {"hold": "qc"}` runs the ladder anyway (global resume does not),
-  Drop stops it. QC runs only on BetterRate (`[stages.qc]`, engine codex, no Claude fallback) and reserves its estimated cost first.
+  Drop stops it. QC never runs on the subscription (`[stages.qc]`: `codex`, or `claude` with provider `gateway`); a reviewer chain
+  that can reach `codex` reserves its estimated BetterRate cost first (a gateway review is not BetterRate spend).
 - **Final.** When a family finishes, its chosen version is reviewed once more (phase `final`). That review is recorded and never blocks.
 - **Data sourcing.** Besides the reviewer's verdict, a model-free check (`qc.datasource_check`, so it also runs in dry runs) reads the
   `## Data sourcing` record in `dev/NOTES.md`: a missing `Data sourcing step: <1|2|3>` line, steps 1/2 without licence links, or step 3
@@ -305,6 +311,8 @@ hourly retries until the Haiku stage ended inconclusive.
   a reset time is cleared only by a human.
 - *Queue gate*: while the flag is set, the scheduler starts no new queue item (`queue: Claude limit reached ... not starting`
   in `pipeline logs pipeline-api`); running families continue. `start-now` (a human) still works.
+- *Gateway*: the flag is about the subscription. A `claude` run through the gateway is not affected by it, and a gateway run that
+  hits a limit or a rate limit never sets it (it moves on to the stage's next engine, `fallback_reason: gateway_limited`).
 - *Failover*: while set, a stage whose engine is `claude` (design, build, scout, instruction, analyzer if Claude) runs its
   Codex fallback at once; with no Codex fallback it uses `codex:gpt-6.2-sol` (build/revise/repair) or `codex:gpt-6.1-sol`.
   `agent.finished` records `engine_used`, `configured_engine` and `fallback_reason: claude_limited`; the Agents tab and the
@@ -334,7 +342,8 @@ pipeline is running).
   `127.0.0.1:8081`; the public ngrok URL answers; holds older than 30 min (not `user`; `usage_limit` only once Claude is no longer
   limited); a family with no event for more than 60 min and no live agent/Harbor process; error lines in the pipeline journals;
   BetterRate spend against the cap and whether BetterRate accepts the key (a free model list); the Claude-limit flag.
-- *Step 2 (only when something is wrong)*: Codex `[health] model` (gpt-6.1-sol, BetterRate) with `--sandbox workspace-write`
+- *Step 2 (only when something is wrong)*: with `[health] provider = "gateway"` one SDK call through the model gateway (`[health] model`,
+  `claude-opus-5-5`, effort low); otherwise `codex` with `[health] model` (gpt-6.1-sol, BetterRate) with `--sandbox workspace-write`
   (never `--dangerously-bypass-approvals-and-sandbox`), prompt on stdin, reasoning effort low, in an empty scratch folder, with the
   check output and the logs; it answers JSON `{diagnosis, actions, needs_human}`. Capped at `run_cap_usd` ($0.50, reserved
   first) per run and `day_cap_usd` ($8) per UTC day; at the cap the model step is skipped and the problem is a notification.
@@ -349,7 +358,7 @@ pipeline is running).
   `health_status`. Settings → Health checks (`[health] enabled, every_min, run_cap_usd, day_cap_usd, model`).
 
 **Repair from a QC hold.** On a `qc` hold, `POST /api/families/{id}/actions {"action": "repair_from_hold", "feedback": "..."}`
-releases the hold and runs ONE more repair build (BetterRate, role `build-repair`, step `repair-v<N>-hold<k>`) with the feedback
+releases the hold and runs ONE more repair build (`[stages.repair]`, role `build-repair`, step `repair-v<N>-hold<k>`) with the feedback
 (also stored as operator feedback) plus the last QC report's required fixes, then validation, the oracle (label `h<k>`) and QC;
 if QC still blocks, the family is back in a `qc` hold (repeatable). Event `repair.from_hold {n, feedback, ready, why}`.
 Dashboard: a "Repair from the quality-review hold" card with a feedback box on a QC hold; MCP `stage_action` with
@@ -378,7 +387,7 @@ Backups of every file this changed: `data/backups/lessons-20261130T191103/` (pat
 **Lessons (A).** Review findings become rules the agents follow, and the same mistakes are flagged when they come back.
 - *Capture and extract*: `pipeline-lessons.timer` (every 10 min) runs `python -m pipeline_worker.lessons tick`. New trigger events
   since its watermark (`data/lessons/state.json`; the first tick only arms it): `qc.completed` with HOLD or FAIL, `micro1.point`,
-  `micro1.results`, `micro1.outcome` and `family.final`. Per family, a Codex extractor (`[lessons] model`, `gpt-6.2-sol` on BetterRate)
+  `micro1.results`, `micro1.outcome` and `family.final`. Per family, an extractor (`[lessons] model`: one SDK call through the model gateway with `[lessons] provider = "gateway"`, else `codex` on BetterRate)
   turns the findings into short imperative rules. Each rule has a taxonomy (realism, data_licence, instruction_clarity, leakage,
   verifier, scope_fairness, difficulty_calibration, packaging, other), an example and source links, and is merged into an existing
   lesson instead of duplicating it.
@@ -575,9 +584,15 @@ pre-screening**. The human still writes the real instruction in rv before `rv su
 
 ## Stage engines and rounds
 `[stages.<name>]` in `config/pipeline.toml` for `design`, `build`, `revise`, `repair`, `qc`, `scout`, `analyze`, `parse`, `instruction`: `engine` (`claude`,
-`codex`, `api`, `none`), `model`, `fallback` (`["codex:<model>"]`, used on a usage limit), `timeout_min`, `effort` (Codex reasoning
-effort). Defaults: design/build/scout Claude then Codex; revise/repair/qc Codex `gpt-6.1-sol` only (BetterRate-only: validation refuses
-a Claude engine or fallback for them); analyze and parse `api` `gpt-5.4-mini` (parse: `api` or `none` only). `GET /api/settings/stages` returns the effective config (code
+`codex`, `api`, `none`), `provider` (`""` = the engine's usual one: the subscription for `claude`, BetterRate for `codex` and `api`;
+`"gateway"` = the model gateway, engines `claude` and `api` only, see "Model gateway"), `model`, `fallback` (`["codex:<model>",
+"claude:<model>", "claude@gateway:<model>"]`, used on a usage limit or when the gateway does not serve a run), `timeout_min`, `effort`
+(`codex` reasoning effort; `--effort` for `claude`; the SDK effort for `api` through the gateway, default low). Defaults in
+`pipeline.toml`: every stage through the gateway (`claude-opus-5-5`), design/build/scout/instruction falling back to the subscription and then
+`codex`, revise/repair/qc falling back to `codex` (they never use the subscription: validation refuses a `claude` engine or fallback for
+them unless its provider is `gateway`); analyze and parse `api` through the gateway (parse: `api` or `none` only). A settings layer that
+sets `engine` without `provider` means the usual provider: a saved version written before providers existed keeps its stages exactly as
+they were (the gateway applies only after a new version is saved, see "Model gateway"). `GET /api/settings/stages` returns the effective config (code
 defaults < pipeline.toml < the latest saved version) with `hardening_rounds` and `hardening_mode`; `PUT /api/settings/stages`
 validates (engine in the set, model non-empty, rounds 1-5, mode `until_target|always`) and saves it as the next version
 (`settings.changed` key `stages_config`). Each family snapshots the config it started with into its workflow input. Each agent engine
@@ -680,7 +695,7 @@ path and tree sha256, submitted_at, outcome, results jsonb, note) and `micro1_re
 - **A rework never creates a family.** The scheduler starts it with `FamilyService.continueFamily`: a new workflow run with
   the same id `family-<fid>` (`family.continued`), whose input restores the previous run (versions, best, instructions,
   ladders) and carries the rework. It builds v(max+1) in mode `rework` (role `build-rework`, the `revise` stage settings,
-  BetterRate only), then validate, oracle ×3, QC, the instruction gate (prefilled with the previous human text), the ladder,
+  never the subscription), then validate, oracle ×3, QC, the instruction gate (prefilled with the previous human text), the ladder,
   the final QC and a clean package; the micro1 status becomes `ready` for the next attempt.
 - Seeded: `catalogue-r4` (Realm task 11605) attempt 1 = the original `easy__catalogue-recovery` package
   (`~/evals/tasks/ready/2026-11-28_v1/`, version null), oracle 1.00, Scope PASS, Realism Tier 3 with the two findings (both
@@ -801,6 +816,8 @@ but not installed is an error, never a silent fallback), `validate`, `keep_runs`
   node, uv and its Pythons, the QC Python). The helper accepts read-only sources only under an allowlist and never under
   `~/.config`, `~/.codex`, `~/.claude*`, `~/.ssh`, `data/store/agents`, `data/store/qc`, `data/logs`, the dry-run token,
   `~/evals/tasks/ready` or `~/evals/tasks/active`.
+- **Gateway runs**: a `claude` step with `provider = "gateway"` gets `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` through the same
+  secrets file instead of `CLAUDE_CODE_OAUTH_TOKEN` (see "Model gateway").
 - **Credentials** (changed 2026-11-30, security fix): sudo logs the values of `--preserve-env` variables to the journal and
   `/var/log/auth.log`, so credentials no longer pass through sudo at all. The worker writes them to a new 0600 file owned by
   coder in the private 0700 folder `data/run/sbx-secrets/` and passes only its path (`pipeline-sbx exec <run> --secrets-file
@@ -825,6 +842,54 @@ but not installed is an error, never a silent fallback), `validate`, `keep_runs`
   scratch folder is not quota'd; the shared uv/pip cache `/srv/pipeline-sbx/cache` is shared between steps; the analyze and parse stages are
   plain HTTP calls from the worker (no agent process, no tools, so nothing to sandbox); Harbor oracle and ladder runs execute on Daytona.
   `coder` itself still has full sudo, and the API, MCP and worker processes read the secrets as before.
+
+## Model gateway
+The pipeline's own model work can run through the model gateway: `worker/pipeline_worker/gateway.py`. Model trials
+never do (the gateway may answer with another model than the one asked for, which would falsify a tier).
+- **Where it is used.** Any stage with `provider = "gateway"` (`[stages.*]`, also through `GET/PUT /api/settings/stages`, per-family
+  stage settings and MCP `update_stage_settings`), `[lessons] provider` and `[health] provider`.
+  - `claude` engine (design, build, revise, repair, QC, scout, instruction drafts): the `claude` CLI with `ANTHROPIC_BASE_URL` and
+    `ANTHROPIC_AUTH_TOKEN` for that run only, handed to the sandbox in the run's secrets file (`pipeline-sbx exec --secrets-file`),
+    never in sudo's argv or environment and never in `spec.json`; no subscription token goes with it. Without the sandbox, the
+    process gets them in its own environment plus a private, temporary `CLAUDE_CONFIG_DIR`.
+  - `api` engine (analyze, parse) and the lessons and health loops: one call with the `anthropic` Python SDK
+    (`messages.create`, `max_tokens` 16000, `output_config.effort` low unless the stage sets one). The stop reason is checked
+    before the content (`refusal`, `max_tokens` and an empty reply are failures); errors are classified by the SDK's exception
+    types. Transcripts: `data/store/agents/<owner>/<role>-...-api-gateway.jsonl`.
+- **Credentials.** `[gateway] env_file` (default `~/.config/evals/gateway.env`: `GATEWAY_ANTHROPIC_BASE_URL`, `GATEWAY_TOKEN`), read
+  on every use because the quick-tunnel URL changes when the tunnel restarts. The values are never copied into the worker's
+  environment, `SECRETS`, the repository or a log. `GATEWAY_OPENAI_BASE_URL` is not used.
+- **Fallbacks.** A gateway run that fails on the provider side (not configured, unreachable, token rejected, rate or usage limit,
+  overload, server error; for the `claude` CLI: the final result's API error, or the run ending while the CLI still retries the
+  API) moves on to the stage's next engine. It never sets the subscription's Claude-limit flag. Single-call stages keep their
+  existing no-model fallback (an `unanalysed` finding, rules-only parse, no lesson run, a deterministic health action).
+- **Cost.** Gateway runs are recorded as `cost.recorded` with `provider: gateway`, `billed: false` (not BetterRate spend, no budget
+  reservation), at the `claude` CLI's own estimate or `[prices."claude-opus-5-5"]`.
+- **Guard for model trials.** `harbor_runs._harbor_env()` passes the worker's environment through `gateway.scrub()`: every
+  `GATEWAY_*` name, `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` and any variable whose value carries the gateway's token or host is
+  dropped, and a job refuses to start if anything of the gateway survived. The Claude-limit probe uses the same scrub. Tests:
+  `worker/tests/test_gateway.py`.
+- **Sandbox network.** `pipeline-sbx-net` rejects only the host and private ranges for `taskbot`; the internet stays open. A
+  quick-tunnel host resolves to the tunnel provider's public anycast addresses, so the gateway is reachable from the sandbox and
+  needs no rule change (checked 2026-12-10: a sandboxed `claude` run as `taskbot` reached it). If the gateway ever moves to a
+  local or private address, the sandbox cannot reach it and gateway runs fail over to the next engine.
+- **After deploying this** (settings are data; nothing switches by itself):
+  1. Save a new stage-settings version with the gateway providers (`PUT /api/settings/stages` or Settings -> Models and stages).
+     The saved version replaces the `[stages.*]` tables of `pipeline.toml` as a whole, and versions saved before providers
+     existed mean the usual provider. Also `health: {"provider": "gateway", "model": "claude-opus-5-5"}` for the health agent.
+     `[lessons]` is read from `pipeline.toml` directly.
+  2. Running families keep the stage snapshot they started with. Give each one that should move a per-family override
+     (`PUT /api/families/{id}/stage-settings`), then retry its held step (`retry_stage`).
+
+**Ladder on Bedrock (optional, off).** `[harbor] claude_ladder_provider = "bedrock"` runs the Haiku and Opus ladder trials on Amazon
+Bedrock (`bedrock/<id>` with `[harbor] bedrock_models`, default `global.anthropic.claude-haiku-5-5` and `global.anthropic.claude-opus-5-5`)
+instead of the subscription: the same models on a real provider, so they no longer wait for the subscription's usage limit. Harbor's
+`claude-code` agent reads `AWS_BEARER_TOKEN_BEDROCK` and `AWS_REGION` from `[harbor] bedrock_env_file` (default
+`~/.config/publisher/bedrock.env`), and the job allows the region's `bedrock-runtime` host (derived at run time). The job folder gets
+a `.bedrock` marker; such trials never set the subscription's Claude-limit flag (a throttled trial is an infrastructure error and is
+replaced), and their cost is recorded with `provider: bedrock`. Read when a ladder stage starts. Before turning it on, run one
+Haiku trial and check its `agent/claude-code.txt` names the Bedrock model. Luna and Sol have no second provider: they run on
+BetterRate only.
 
 ## Resuming a partial build
 A queue item with `resume_from` (a folder under `~/evals/tasks/archive/iterations/`, `~/runs/new-tasks/` or `data/dryrun/partials/`;

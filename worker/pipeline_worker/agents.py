@@ -1,6 +1,8 @@
 """Runs authoring agents headless. Which engine runs is decided per stage ([stages.<name>] in pipeline.toml, snapshotted into
 each family's workflow input): design, build and scout default to Claude Code first with Codex on BetterRate as fallback;
-revise and repair run only on BetterRate (Codex) and never fall back to Claude.
+revise and repair never use the subscription: `codex` on BetterRate, or the `claude` CLI through the gateway when the stage's
+provider is "gateway" (gateway.py). A gateway run that ends on a provider failure (unreachable, rejected, rate limited)
+moves on to the stage's next engine and never sets the subscription's Claude-limit flag.
 
 Every agent's full event stream is saved write-once under data/store/agents/, and a cost event is emitted. Billed (Codex)
 runs reserve an estimate first (G61). Hitting a Claude usage limit raises UsageLimit with the reset time so the workflow can
@@ -10,8 +12,9 @@ fallback never outlive the activity (G04), and the child process group is always
 G40: each engine attempt runs in the bubblewrap sandbox (sandbox.py) as the user taskbot. The caller says what the step may
 write (copied into the run's scratch folder and copied back afterwards) and read (bound read only); the reference library
 and the engine binaries are always bound read only. The engine gets only its own credential, as an environment variable:
-CLAUDE_CODE_OAUTH_TOKEN for Claude Code, the BetterRate key (the provider's env_key) plus a minimal generated Codex config
-for Codex. Transcripts and prompts are still written by the worker to data/store/agents/ (outside the sandbox).
+CLAUDE_CODE_OAUTH_TOKEN for the `claude` CLI, ANTHROPIC_BASE_URL and ANTHROPIC_AUTH_TOKEN for the `claude` CLI through the gateway,
+the BetterRate key (the provider's env_key) plus a minimal generated `codex` config for `codex`. Transcripts and prompts are still
+written by the worker to data/store/agents/ (outside the sandbox).
 """
 import json
 import os
@@ -23,9 +26,9 @@ from zoneinfo import ZoneInfo
 
 from temporalio.exceptions import ApplicationError
 
-from .config import ROLE_STAGE, SECRETS, STORE, dryrun_cfg, engine_chain, settings, stage_cfg
+from .config import BETTERRATE_ONLY, GATEWAY, ROLE_STAGE, SECRETS, STORE, dryrun_cfg, engine_chain, settings, stage_cfg
 from .events import emit
-from . import db, proc, rvbuild, sandbox
+from . import db, gateway, proc, rvbuild, sandbox
 
 LIMIT_RE = re.compile(r"(hit your [^\n]*limit|usage limit reached|rate limit reached for)", re.I)
 # limitfb: Claude rate-limit errors (stream-json result / API error); checked only on the final result, never on the transcript body
@@ -70,15 +73,38 @@ async def _run_streaming(cmd: list[str], cwd: Path, env: dict, out_path: Path, t
     return rc
 
 
-def _cmd(engine: str, model: str, prompt: str, cwd: Path, codex_sandbox: str | None, effort: str | None) -> tuple[list[str], dict]:
+CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
+
+
+def claude_argv(binary: str, model: str, effort: str | None = None, extra: list[str] | None = None) -> list[str]:
+    cmd = [binary, "-p", "--output-format", "stream-json", "--verbose", "--model", model, "--permission-mode", "bypassPermissions"]
+    if effort and str(effort) in CLAUDE_EFFORTS:
+        cmd += ["--effort", str(effort)]
+    return cmd + list(extra or [])
+
+
+def claude_env(provider: str = "") -> tuple[dict, dict]:
+    """(secrets, plain env) for one `claude` CLI run: the subscription token, or the gateway's URL and token for this run."""
+    if gateway.is_gateway(provider):
+        return gateway.run_env(), {"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
+    return {"CLAUDE_CODE_OAUTH_TOKEN": SECRETS.get("CLAUDE_CODE_OAUTH_TOKEN", "")}, {}
+
+
+def _cmd(engine: str, model: str, prompt: str, cwd: Path, codex_sandbox: str | None, effort: str | None,
+         provider: str = "") -> tuple[list[str], dict]:
     env = dict(os.environ)
     env["HOME"] = "/home/coder"
     env["PATH"] = "/home/coder/.local/bin:/opt/pipeline-tools/node/bin:/home/coder/.npm-global/bin:" + env.get("PATH", "")
     if engine == "claude":
-        env["CLAUDE_CODE_OAUTH_TOKEN"] = SECRETS.get("CLAUDE_CODE_OAUTH_TOKEN", "")
-        env.pop("ANTHROPIC_API_KEY", None)
-        cmd = ["claude", "-p", "--output-format", "stream-json", "--verbose", "--model", model,
-               "--permission-mode", "bypassPermissions"]
+        for k in ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", *gateway.RUN_VARS):
+            env.pop(k, None)
+        secrets, plain = claude_env(provider)
+        env.update(secrets)
+        env.update(plain)
+        if gateway.is_gateway(provider):
+            import tempfile   # a config folder of its own, so the host's `claude` login is never used for this run
+            env["CLAUDE_CONFIG_DIR"] = tempfile.mkdtemp(prefix="pl-claude-gw-")
+        cmd = claude_argv("claude", model, effort)
     else:
         env["OPENAI_BASE_URL"] = SECRETS.get("OPENAI_BASE_URL", "")
         env["OPENAI_API_KEY"] = SECRETS.get("OPENAI_API_KEY", "")
@@ -128,20 +154,20 @@ def host_prompt_file(prompt: str) -> Path:
 
 
 def _sandbox_cmd(engine: str, model: str, prompt: str, cwd: str, codex_sandbox: str | None, effort: str | None,
-                 run: "sandbox.Run") -> tuple[list[str], dict]:
-    """Engine command line inside the sandbox, and the one credential it gets (as an environment variable)."""
+                 run: "sandbox.Run", provider: str = "") -> tuple[list[str], dict, dict]:
+    """Engine command line inside the sandbox, the credential it gets (as environment variables, through the run's
+    secrets file) and any plain environment it needs."""
     if engine == "opencode":
         # rv_build: an opencode session in the version folder at its real path; rv finds it by that path afterwards
         run.setup_opencode()
         cmd = ["/opt/sbx/bin/opencode", "run", "--format", "json", "--auto", "-m", model, "--dir", str(cwd)]
         if getattr(run, "title", None):
             cmd += ["--title", run.title]
-        return stdin_wrap(cmd, sandbox_prompt(run, prompt)), rvbuild.credentials()
+        return stdin_wrap(cmd, sandbox_prompt(run, prompt)), rvbuild.credentials(), {}
     if engine == "claude":
         run.setup_claude()
-        cmd = ["/opt/sbx/bin/claude", "-p", "--output-format", "stream-json", "--verbose", "--model", model,
-               "--permission-mode", "bypassPermissions"]
-        return stdin_wrap(cmd, sandbox_prompt(run, prompt)), {"CLAUDE_CODE_OAUTH_TOKEN": SECRETS.get("CLAUDE_CODE_OAUTH_TOKEN", "")}
+        secrets, plain = claude_env(provider)
+        return stdin_wrap(claude_argv("/opt/sbx/bin/claude", model, effort), sandbox_prompt(run, prompt)), secrets, plain
     key = run.setup_codex()
     cmd = [CODEX_BIN, "exec", "--json", "--model", model]
     if effort:
@@ -149,11 +175,12 @@ def _sandbox_cmd(engine: str, model: str, prompt: str, cwd: str, codex_sandbox: 
     # Codex's own Linux sandbox nests inside bwrap (checked): workspace-write keeps the scout's and QC's commands off the network
     cmd += ["--sandbox", codex_sandbox] if codex_sandbox else ["--dangerously-bypass-approvals-and-sandbox"]
     cmd += ["--skip-git-repo-check", "-C", str(cwd), "-"]
-    return stdin_wrap(cmd, sandbox_prompt(run, prompt)), {key: SECRETS.get(key) or SECRETS.get("OPENAI_API_KEY", "")}
+    return stdin_wrap(cmd, sandbox_prompt(run, prompt)), {key: SECRETS.get(key) or SECRETS.get("OPENAI_API_KEY", "")}, {}
 
 
 async def _run_sandboxed(role: str, engine: str, model: str, prompt: str, cwd: Path, codex_sandbox: str | None, effort,
-                         out: Path, budget: float, family_id: str, version, mounts: dict | None, dr: dict | None) -> tuple[int, str, list]:
+                         out: Path, budget: float, family_id: str, version, mounts: dict | None, dr: dict | None,
+                         provider: str = "") -> tuple[int, str, list]:
     """One engine attempt in a fresh sandbox run: copy in, run, copy back, delete the run. Returns (rc, transcript, sync errors)."""
     m = mounts or {"rw": [(cwd, str(cwd), {})]}
     run = sandbox.Run(role, family_id, f"v{version or 0}-{engine}")
@@ -176,11 +203,11 @@ async def _run_sandboxed(role: str, engine: str, model: str, prompt: str, cwd: P
             cmd, ro = mock.sandbox_argv(role, family_id, version, engine, model, dr, m.get("mock"))
             for src, dst in ro:
                 run.add_ro(src, dst)
-            secrets = {}
+            secrets, plain = {}, {}
         else:
-            cmd, secrets = _sandbox_cmd(engine, model, prompt, work, codex_sandbox, effort, run)
+            cmd, secrets, plain = _sandbox_cmd(engine, model, prompt, work, codex_sandbox, effort, run, provider)
         rc, _ = await run.run(cmd, cwd=work, out_path=out, timeout_s=budget, kind="agent", family_id=family_id,
-                              secrets=secrets, net=m.get("net", True))
+                              env=plain, secrets=secrets, net=m.get("net", True))
         errs = run.sync()
         return rc, out.read_text(errors="replace"), errs
     finally:
@@ -197,27 +224,41 @@ async def run_agent(role: str, family_id: str, version: int | None, prompt: str,
                    "ro": [path | (host_path, sandbox_path)], "cwd": sandbox_path, "net": bool, "mock": {...}}."""
     stage = ROLE_STAGE.get(role, "build")
     cfg = stage_cfg(stage, ctx)
-    chain = engine_chain(cfg) or [("claude", "opus")]
-    if stage in ("revise", "repair", "qc"):
-        chain = [(e, m) for e, m in chain if e == "codex"] or [("codex", cfg.get("model") or "gpt-6.1-sol")]
+    chain = engine_chain(cfg) or [("claude", "opus", "")]
+    dr = dryrun_cfg(family_id, ctx)
+    if dr is not None:
+        # dry runs use mock engines: the provider makes no difference there, so the scenarios behave as before
+        plain = []
+        for e, m, _ in chain:
+            if not plain or plain[-1] != (e, m, ""):
+                plain.append((e, m, ""))
+        chain = plain
+    if stage in BETTERRATE_ONLY:   # never the subscription: `codex` on BetterRate or `claude` through the gateway
+        from .config import FAILOVER_DEFAULT, FAILOVER_MODEL
+        chain = [c for c in chain if c[0] == "codex" or (c[0] == "claude" and c[2] == GATEWAY)] \
+            or [("codex", cfg.get("model") if cfg.get("engine") == "codex" and cfg.get("model")
+                 else FAILOVER_MODEL.get(stage, FAILOVER_DEFAULT), "")]
     # rv_build: a family scaffolded by rv builds, repairs and revises only as recorded opencode sessions (no other engine may
     # write its task files, or the rv record would not show who wrote them)
     rv_family = stage in rvbuild.STAGES and role.startswith("build-") and rvbuild.is_rv_family(family_id)
     if rv_family:
         if not sandbox.required():
             raise ApplicationError("rv_build needs the agent sandbox ([sandbox] enabled)", type="RvBuildConfig", non_retryable=True)
-        chain = [("opencode", rvbuild.marker(family_id).get("model") or rvbuild.cfg()["model"])]
+        chain = [("opencode", rvbuild.marker(family_id).get("model") or rvbuild.cfg()["model"], "")]
     # rv_build design_model: the design step of an rv family on the same provider as its builds (an ordinary, unrecorded
     # agent run in the family folder; nothing of it enters the task's rv record)
     if stage == "design" and rvbuild.cfg().get("design_model") and rvbuild.is_rv_family(family_id) and sandbox.required():
-        chain = [("opencode", rvbuild.cfg()["design_model"])]
-    # limitfb: while the Claude-limit flag is set, a Claude stage runs on its Codex fallback straight away (no Claude attempt)
+        chain = [("opencode", rvbuild.cfg()["design_model"], "")]
+    # limitfb: while the Claude-limit flag is set, a `claude` stage runs on its `codex` fallback straight away (no subscription attempt).
+    # The flag is about the subscription: `claude` through the gateway is not affected by it.
     from . import claude_limit
     lscope = claude_limit.scope_for(family_id)
     fallback_reason = None
-    if any(e == "claude" for e, _ in chain) and claude_limit.failover_active(lscope):
-        chain = _failover_chain(chain, stage)
-        fallback_reason = "claude_limited"
+    if any(e == "claude" and not p for e, _, p in chain) and claude_limit.failover_active(lscope):
+        rest = _failover_chain(chain, stage)
+        if rest[:1] != chain[:1]:
+            fallback_reason = "claude_limited"
+        chain = rest
     stage_timeout = float(cfg.get("timeout_min") or 240) * 60
     if timeout_s:
         stage_timeout = min(stage_timeout, timeout_s)
@@ -226,14 +267,26 @@ async def run_agent(role: str, family_id: str, version: int | None, prompt: str,
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
     limit_reset = None
     last = {}
-    dr = dryrun_cfg(family_id, ctx)
     i = 0
     while i < len(chain):
-        engine, model = chain[i]
+        engine, model, prov = chain[i]
         i += 1
-        billed = engine in ("codex", "api")
-        out = adir / f"{role}-v{version or 0}-{stamp}-{engine}.jsonl"
-        save_prompt(out, prompt, role=role, engine=engine, model=model, family_id=family_id, version=version, cwd=cwd)
+        gw = prov == GATEWAY
+        billed = engine in ("codex", "api") and not gw
+        out = adir / f"{role}-v{version or 0}-{stamp}-{engine}{'-gateway' if gw else ''}.jsonl"
+        attempt = {"engine": engine, "model": model, "stage": stage, "provider": prov or None, "mock": dr is not None,
+                   "sandboxed": sandbox.sbx_settings()["enabled"], "engine_used": engine, "configured_engine": cfg.get("engine"),
+                   "fallback_reason": fallback_reason if i > 1 or engine != "claude" else None}
+        if gw and not gateway.configured():
+            # nothing to run against: say so and move on to the stage's next engine
+            last = {"ok": False, **attempt, "result": f"gateway not configured ({gateway.env_file()})", "transcript": None,
+                    "duration_s": 0, "sync_errors": []}
+            emit("agent.finished", family_id, version, role=role, **{k: v for k, v in last.items() if k != "result"},
+                 result_tail=last["result"], limit_hit=False, gateway_error="unavailable")
+            fallback_reason = "gateway_unavailable"
+            continue
+        save_prompt(out, prompt, role=role, engine=engine, model=model, family_id=family_id, version=version, cwd=cwd,
+                    provider=prov or None)
         budget = proc.deadline_s(margin_s=600, cap_s=stage_timeout)   # G04: bounded by what is left of the activity
         rid = None
         if billed:
@@ -255,7 +308,7 @@ async def run_agent(role: str, family_id: str, version: int | None, prompt: str,
                 rc = 1
             elif sandbox.required():
                 rc, text, sync_errs = await _run_sandboxed(role, engine, model, prompt, cwd, codex_sandbox, cfg.get("effort"),
-                                                           out, budget, family_id, version, mounts, dr)
+                                                           out, budget, family_id, version, mounts, dr, prov)
                 if sync_errs:
                     rc = rc or -2
                 if engine == "opencode" and dr is None and role.startswith("build-"):
@@ -269,31 +322,39 @@ async def run_agent(role: str, family_id: str, version: int | None, prompt: str,
                 from . import mock
                 rc, text = await mock.agent(role, family_id, version, cwd, out, engine, model, dr)
             else:
-                cmd, env = _cmd(engine, model, prompt, cwd, codex_sandbox, cfg.get("effort"))
+                cmd, env = _cmd(engine, model, prompt, cwd, codex_sandbox, cfg.get("effort"), prov)
                 try:
                     rc = await _run_streaming(cmd, cwd, env, out, budget, family_id)
                 finally:
                     Path(env["PL_PROMPT_FILE"]).unlink(missing_ok=True)
+                    if env.get("CLAUDE_CONFIG_DIR", "").startswith("/tmp/pl-claude-gw-"):
+                        import shutil
+                        shutil.rmtree(env["CLAUDE_CONFIG_DIR"], ignore_errors=True)
                 text = out.read_text(errors="replace")
             result_text, usd, tin, tout, is_error = _summarise(engine, text)
             if billed:
                 pin, pout = _price(model)
                 usd = tin / 1e6 * pin + tout / 1e6 * pout
             if dr is None:
-                emit("cost.recorded", family_id, version,
-                     provider="betterrate" if billed else ("bedrock" if engine == "opencode" else "claude-subscription"), model=model,
+                emit("cost.recorded", family_id, version, provider=_provider_name(engine, prov), model=model,
                      kind=f"agent:{role}", usd=round(usd or 0, 6), tokens_in=tin, tokens_out=tout, billed=billed)
         finally:
             if rid:
                 db.settle(rid, usd if dr is None else 0.0, family_id, f"agent:{role}")
-        hit_limit = engine == "claude" and (bool(LIMIT_RE.search(result_text or "")) or bool(LIMIT_RE.search(text[-4000:]))
-                                            or (is_error and bool(CLAUDE_RATE_RE.search(result_text or ""))))
-        last = {"ok": rc == 0 and not is_error and not hit_limit, "engine": engine, "model": model, "stage": stage,
-                "result": (result_text or "")[-6000:], "transcript": str(out), "duration_s": int(time.time() - t0),
-                "mock": dr is not None, "sandboxed": sandbox.sbx_settings()["enabled"], "sync_errors": sync_errs,
-                "engine_used": engine, "configured_engine": cfg.get("engine"), "fallback_reason": fallback_reason if engine != "claude" else None}
+        limit_like = engine == "claude" and (bool(LIMIT_RE.search(result_text or "")) or bool(LIMIT_RE.search(text[-4000:]))
+                                             or (is_error and bool(CLAUDE_RATE_RE.search(result_text or ""))))
+        hit_limit = limit_like and not gw          # only the subscription's limit sets the Claude-limit flag
+        gw_error = None
+        if gw and (rc != 0 or is_error):
+            gw_error = "limited" if limit_like else ("provider" if gateway_failed(text) else None)
+        last = {"ok": rc == 0 and not is_error and not limit_like, **attempt, "result": (result_text or "")[-6000:],
+                "transcript": str(out), "duration_s": int(time.time() - t0), "sync_errors": sync_errs}
         emit("agent.finished", family_id, version, role=role, **{k: v for k, v in last.items() if k != "result"},
-             result_tail=last["result"][-1500:], limit_hit=hit_limit)
+             result_tail=last["result"][-1500:], limit_hit=hit_limit, **({"gateway_error": gw_error} if gw_error else {}))
+        if gw_error:
+            # the gateway did not serve this run: the stage's next engine takes over (the subscription flag is untouched)
+            fallback_reason = "gateway_limited" if gw_error == "limited" else "gateway_error"
+            continue
         if hit_limit:
             limit_text = (result_text or "") + "\n" + text[-4000:]
             limit_reset = parse_reset(limit_text, margin_min=0 if lscope == "dryrun" else 5)
@@ -307,18 +368,58 @@ async def run_agent(role: str, family_id: str, version: int | None, prompt: str,
                 chain = chain[:i] + rest
                 fallback_reason = "claude_limited"
             continue
-        return last   # as before: only a usage limit moves on to the stage's fallback engine
+        return last   # as before: only a usage limit (or a gateway failure) moves on to the stage's fallback engine
     if limit_reset:
         raise ApplicationError("All agent engines hit usage limits", limit_reset, type="UsageLimit", non_retryable=True)
     return last
 
 
-def _failover_chain(chain: list[tuple[str, str]], stage: str) -> list[tuple[str, str]]:
-    """chain without Claude; if no Codex engine is left, the stage's default Codex model (BetterRate is the only fallback)."""
+def _provider_name(engine: str, provider: str) -> str:
+    if provider == GATEWAY:
+        return "gateway"
+    if engine in ("codex", "api"):
+        return "betterrate"
+    return "bedrock" if engine == "opencode" else "claude-subscription"
+
+
+GATEWAY_FAIL_STATUS = {401, 403, 404, 408, 429}
+
+
+def gateway_failed(text: str) -> bool:
+    """True when a `claude` CLI stream through the gateway ended because the gateway did not serve it: the final result
+    carries a provider error (status or message), or the run ended while the `claude` CLI was still retrying the API."""
+    final, retrying = None, False
+    for line in (text or "").splitlines():
+        try:
+            o = json.loads(line)
+        except Exception:
+            continue
+        if not isinstance(o, dict):
+            continue
+        if o.get("type") == "result":
+            final, retrying = o, False
+        elif o.get("type") == "system" and o.get("subtype") == "api_retry":
+            retrying = True
+        elif o.get("type") in ("assistant", "user"):
+            retrying = False
+    if final is None:
+        return retrying
+    try:
+        st = int(final.get("api_error_status") or 0)
+    except (TypeError, ValueError):
+        st = 0
+    if st in GATEWAY_FAIL_STATUS or st >= 500:
+        return True
+    return bool(final.get("is_error")) and bool(gateway.CLAUDE_FAIL_RE.search(str(final.get("result") or "")))
+
+
+def _failover_chain(chain: list[tuple[str, str, str]], stage: str) -> list[tuple[str, str, str]]:
+    """chain without the subscription's `claude` entries (`claude` through the gateway stays); if no `codex` entry is left, the stage's
+    default `codex` model (BetterRate)."""
     from .config import FAILOVER_DEFAULT, FAILOVER_MODEL
-    out = [(e, m) for e, m in chain if e != "claude"]
-    if not any(e == "codex" for e, _ in out):
-        out.append(("codex", FAILOVER_MODEL.get(stage, FAILOVER_DEFAULT)))
+    out = [(e, m, p) for e, m, p in chain if not (e == "claude" and p != GATEWAY)]
+    if not any(e == "codex" for e, _, _ in out):
+        out.append(("codex", FAILOVER_MODEL.get(stage, FAILOVER_DEFAULT), ""))
     return out
 
 

@@ -688,7 +688,8 @@ function actionWhat(p: Row, v: unknown) {
   return `${label.toLowerCase()}${stage}${v ? ` on Draft ${v}` : ""}`;
 }
 
-export function accountOf(engine?: string, capUsd = 500): { label: string; tone: Tone } {
+export function accountOf(engine?: string, capUsd = 500, provider?: string): { label: string; tone: Tone } {
+  if (provider === "gateway" && (engine === "claude" || engine === "api")) return { label: "Model gateway", tone: "primary" };
   if (engine === "claude") return { label: "Claude subscription", tone: "primary" };
   if (engine === "codex" || engine === "api") return { label: `BetterRate (counts toward the $${Math.round(capUsd)} cap)`, tone: "warning" };
   return { label: "Not used", tone: "neutral" };

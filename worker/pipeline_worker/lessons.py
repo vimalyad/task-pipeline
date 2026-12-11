@@ -1,8 +1,9 @@
 """Lessons loop (A) and zero-pass analysis (D.1). Lessons build, 2026-12-01.
 
 A. Review findings (Micro1 review points, results and outcomes; our QC reports that end HOLD or FAIL; a family ending) are
-   turned by a Codex extractor ([lessons] model, default gpt-6.2-sol on BetterRate) into short imperative rules with a taxonomy,
-   an example and source links, merged with the existing lessons instead of duplicated. The extractor runs in the bubblewrap
+   turned by an extractor ([lessons] model) into short imperative rules with a taxonomy, an example and source links, merged
+   with the existing lessons instead of duplicated. With [lessons] provider = "gateway" the extractor is one SDK call
+   through the gateway (the prompt carries everything; nothing to run). Otherwise it is `codex` on BetterRate in the bubblewrap
    sandbox with Codex's own --sandbox workspace-write, an empty scratch folder and the prompt on stdin (never
    --dangerously-bypass-approvals-and-sandbox). Every new lesson is PROPOSED (lesson.proposed); nothing takes effect until a
    human approves it (dashboard Lessons page, POST /api/lessons/{id}/approve, MCP approve_lesson with confirm=true).
@@ -37,7 +38,7 @@ TAXONOMY = ("realism", "data_licence", "instruction_clarity", "leakage", "verifi
 LDIR = DATA / "lessons"
 ZPDIR = STORE / "zeropass"
 STATE = LDIR / "state.json"
-DEFAULTS = {"enabled": True, "model": "gpt-6.2-sol", "effort": "medium", "zeropass_model": "gpt-6.2-sol",
+DEFAULTS = {"enabled": True, "provider": "", "model": "gpt-6.2-sol", "effort": "medium", "zeropass_model": "gpt-6.2-sol",
             "zeropass_effort": "low", "run_cap_usd": 1.0, "day_cap_usd": 10.0, "max_runs_per_tick": 3,
             "max_in_prompt": 40, "timeout_min": 20}
 TRIGGERS = ("qc.completed", "micro1.point", "micro1.outcome", "micro1.results", "family.final")
@@ -178,6 +179,9 @@ async def codex_json(prompt: str, *, owner: str, family_id: str | None, role: st
     from .qc import _messages, extract_report
     c = cfg()
     timeout_s = timeout_s or float(c["timeout_min"]) * 60
+    if str(c.get("provider") or "").strip().lower() == "gateway":
+        return await asyncio.to_thread(gateway_json, prompt, owner=owner, family_id=family_id, role=role, version=version,
+                                       key=key, model=model, effort=effort, kind=kind, timeout_s=timeout_s)
     adir = STORE / "agents" / owner
     adir.mkdir(parents=True, exist_ok=True)
     out = adir / f"{role}-v{version or 0}-{_stamp()}-codex.jsonl"
@@ -220,6 +224,30 @@ async def codex_json(prompt: str, *, owner: str, family_id: str | None, role: st
                 "error": None if parsed is not None else ((result or text[-600:])[-600:] or f"rc {rc}")}
     finally:
         db.settle(rid, usd, family_id, kind)
+
+
+def gateway_json(prompt: str, *, owner: str, family_id: str | None, role: str, version: int | None, key: str, model: str,
+                 effort: str, kind: str, timeout_s: float) -> dict:
+    """One `anthropic` SDK call through the gateway that answers with a JSON object containing `key` ([lessons] provider =
+    "gateway"). Not BetterRate spend (no reservation); the list-price estimate is recorded. Transcript and prompt are stored
+    under data/store/agents/<owner>/ like the `codex` runs."""
+    from . import agents, gateway
+    from .qc import extract_report
+    adir = STORE / "agents" / owner
+    adir.mkdir(parents=True, exist_ok=True)
+    out = adir / f"{role}-v{version or 0}-{_stamp()}-api-gateway.jsonl"
+    agents.save_prompt(out, prompt, role=role, engine="api", model=model, family_id=family_id, version=version, effort=effort,
+                       provider="gateway")
+    try:
+        r = gateway.complete(prompt, model=model, effort=effort, timeout_s=float(timeout_s), transcript=out)
+    except gateway.CallFailed as e:
+        return {"ok": False, "result": None, "usd": 0.0, "transcript": str(out), "rc": -1, "error": str(e)[:600]}
+    usd = gateway.cost_usd(model, r.tokens_in, r.tokens_out)
+    emit("cost.recorded", family_id, version, provider="gateway", model=model, kind=kind, usd=round(usd, 6),
+         tokens_in=r.tokens_in, tokens_out=r.tokens_out, billed=False)
+    parsed = extract_report(r.text, key=key)
+    return {"ok": parsed is not None, "result": parsed, "usd": round(usd, 4), "transcript": str(out), "rc": 0,
+            "error": None if parsed is not None else (r.text[-600:] or "no JSON object in the reply")}
 
 
 def _day_cost(kind: str) -> float:
