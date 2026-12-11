@@ -833,6 +833,31 @@ gate still asks the human for it. Queue items 6 and 7 (`resume:legacy-aieval-tra
 `~/evals/tasks/archive/iterations/aieval-concurrent-trace-verdict-l1` and `agent-resume-orphan-ledger-l1`.
 Backups of the files this work changed: `data/backups/pre-reflib/`.
 
+## Profiles, pinning and the shadow tier check
+A profile (`profiles/<id>/profile.toml`, one per platform and task kind) holds a platform's rules as data. Today it changes
+nothing the workflow does; the Java code still decides. What it adds:
+- **Pinning.** `FamilyService.create` publishes `family.profile {profile_id, profile_sha256}` right after `family.created`. New families
+  get `pipeline.default-profile` from `application.yml` (`realm-terminalcraft`). The hash is the one `profile_hash()` computes in
+  `worker/pipeline_worker/platforms/profile.py`. A copy of every pinned profile is kept write-once in `data/store/profiles/<sha256>/`.
+  The pin lives in `families.profile_id` and `families.profile_sha256` (Flyway `V10`) and is written once. NULL means a family from
+  before profiles, whose tiers come from the Java rules only. A pin that fails leaves NULL and raises `profile.pin_failed`.
+- **Shadow tier check.** After each `tier.decided`, `pipeline.profile.TierShadow` decides the same ladder again with the pinned
+  profile's `[decide] rules`; families without a pin use the current default profile. It records
+  `tier.shadow {java, profile, match, java_rules, rule, missing_stage?, profile_id, profile_sha256, pinned, decided_event}`.
+  The rules match when the tiers are equal, or when neither the profile nor `computeTier` can decide (a stage they need never ran).
+  A mismatch raises the `tier.shadow_mismatch` notification (error). A check that cannot run raises `tier.shadow_error` (warn).
+  The workflow's tier always stands. The Java evaluator (`TierRules`) is held to the Python one by
+  `worker/tests/fixtures/tier_expr_cases.json`. Rewrite that file with `uv run python tests/test_tier_parity.py` after changing either one.
+- **Submissions.** `micro1_submissions.platform` (default `realm`) and `external_id` (the platform's own task id; for Realm,
+  `realm_task_id`) come from Flyway `V11`. `GET /api/families/{id}/micro1` and `GET /api/lessons/calibration` return both fields.
+  Every Realm column stays.
+- **Kinds and connectors.** `worker/pipeline_worker/kinds/terminalcraft.py` wraps `validation.py` and `config/template`.
+  `worker/pipeline_worker/platforms/realm.py` (RealmConnector) wraps the publisher: checks, run_eval, eval_results, feedback and
+  submit. The running workflow uses neither yet.
+
+Check the shadow results:
+`select payload->>'match', count(*) from events where type='tier.shadow' group by 1`.
+
 ## Data is never lost
 - Every state change is an event, published to Kafka with idempotent `acks=all` and retained forever.
 - If Kafka is down, the event is spooled to `data/logs/event-spool.jsonl` and replayed later.

@@ -122,6 +122,11 @@ public class NotificationService {
                     notify("info", "instruction.ai_draft", fam, fam + ": an AI draft of the v" + e.event().get("version")
                             + " instruction was submitted for pre-screening; rewrite it yourself before Micro1", "ai-draft:" + fam + ":" + e.event().get("version"));
             }
+            case "family.profile" -> {
+                if (p.get("error") != null)
+                    notify("warn", "profile.pin_failed", fam, fam + ": not pinned to profile " + p.get("requested") + " (" + p.get("error")
+                            + "); its tiers are checked against the current profile instead", "profile-pin:" + fam);
+            }
             case "cost.recorded", "budget.reserved" -> budgetCheck();
             // limitfb: Claude-limit mode (real scope only) and the health agent's "needs you" notifications
             case "claude.limited" -> {
