@@ -326,6 +326,7 @@ export interface EventTypeInfo {
 }
 export const EVENT_TYPES: Record<string, EventTypeInfo> = {
   "family.created": { label: "The task was created", kind: "start" },
+  "family.profile": { label: "The task was linked to the profile (platform and task kind) it started with", kind: "background", noisy: true },
   "family.stage": { label: "The task moved to a new step", kind: "stage" },
   "family.hold": { label: "The task is waiting (for you or for a limit)", kind: "wait" },
   "family.paused": { label: "The task paused", kind: "wait" },
@@ -347,6 +348,7 @@ export const EVENT_TYPES: Record<string, EventTypeInfo> = {
   "finalize.finished": { label: "The package was finished (final review, clean package, its check)", kind: "done" },
   "finalize.failed": { label: "Finishing the package failed", kind: "error" },
   "family.cleaned": { label: "Test machines and leftovers were cleaned up", kind: "background", noisy: true },
+  "sandboxes.cleanup_failed": { label: "Some test machines could not be deleted yet (retried automatically)", kind: "background" },
   "family.tagged": { label: "Labels were added to the task", kind: "background", noisy: true },
   "legacy.archived": { label: "Files from before the pipeline were archived", kind: "background", noisy: true },
   "design.finished": { label: "The task design was written", kind: "stage" },
@@ -383,6 +385,7 @@ export const EVENT_TYPES: Record<string, EventTypeInfo> = {
   "stage.early_stop": { label: "A model was stopped early because the result was already clear", kind: "tests" },
   "stage.inconclusive": { label: "A model's attempts didn't give a clear result", kind: "tests" },
   "tier.decided": { label: "The model tests decided the difficulty", kind: "tests" },
+  "tier.shadow": { label: "The difficulty was checked again against the task's profile rules", kind: "background", noisy: true },
   "qc.completed": { label: "A quality review finished", kind: "review" },
   "instruction.requested": { label: "The instruction was requested from you", kind: "you" },
   "instruction.submitted": { label: "The instruction was submitted (by you, or as an AI draft for pre-screening)", kind: "you" },
@@ -738,8 +741,13 @@ export function describeEvent(ev: Row, ctx: EventContext = {}): { text: string; 
       }
       return { text: `Stopped: ${p.status === "dropped" ? "dropped" : p.status === "failed" ? "failed" : p.status || "unknown"}`, tone: "danger" };
     }
-    case "family.cleaned":
+    case "family.cleaned": {
+      if (p.ok === false) {
+        const failed = (Array.isArray(p.sandbox_failures) ? p.sandbox_failures.length : 0) + (Array.isArray(p.snapshot_failures) ? p.snapshot_failures.length : 0);
+        return { text: `Clean-up incomplete: ${failed ? plural(failed, "delete") + " failed" : "the Daytona API returned an error"} (retried automatically)`, tone: "warning" };
+      }
       return { text: `Cleaned up ${plural(Number(p.jobs || 0), "test run")}`, tone: "neutral" };
+    }
     case "design.finished":
       return { text: p.ok === false ? "Task design failed" : "Task design written", tone: p.ok === false ? "danger" : "neutral" };
     case "agent.finished": {

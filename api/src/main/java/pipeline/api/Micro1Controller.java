@@ -82,7 +82,8 @@ public class Micro1Controller {
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> r : jdbc.queryForList("""
                 select attempt, realm_task_id, realm_url, version, package_path, package_sha256, submitted_at, outcome,
-                  results::text as results, note, rework_queue_item_id::text as rework_queue_item_id, created_at, updated_at
+                  results::text as results, note, rework_queue_item_id::text as rework_queue_item_id, created_at, updated_at,
+                  platform, coalesce(external_id, realm_task_id) as external_id
                 from micro1_submissions where family_id=? order by attempt""", id)) {
             Map<String, Object> m = new LinkedHashMap<>(r);
             m.put("results", Ctl.jsonMap(om, r.get("results")));

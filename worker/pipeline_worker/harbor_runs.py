@@ -10,8 +10,11 @@ Wave 1:
   reports decided = passes + fails + blocked; the workflow never decides a tier on fewer than the attempts.
 - G03/G04: Harbor runs in its own process group, is registered, and is killed together with the job's Daytona sandboxes in a
   finally. A retried activity adopts an existing job folder instead of starting a duplicate job.
-- G12: CleanupFamily deletes the sandboxes and snapshots our job folders name; a periodic sweeper does the same for finished
-  jobs. Only resources named in our own job folders (harbor.session_id labels, snapshot names in trial logs) are touched.
+- G12: every sandbox Harbor creates for us carries our task-pipeline.* labels and an explicit auto-stop and TTL
+  (docs/daytona-sandboxes.md). CleanupFamily, the end of every job and a periodic sweeper delete sandboxes found by a
+  server-side label filter (re-checked here), including those whose earlier delete errored. Any non-2xx listing raises; a
+  job counts as swept only when each of its deletes succeeded or returned 404. Snapshots are deleted by the exact names in
+  our trial logs.
 - Snapshot fallback: [harbor] snapshot_mode (read on every use) = "auto" runs with Daytona auto_snapshot and, when every
   error of a job is a snapshot-quota error, re-runs the same job as <job>-nosnap with auto_snapshot=false (image built in
   each sandbox, no snapshot) inside the same activity call; only the replacement trials count. "never" always runs
@@ -171,7 +174,7 @@ def ladder_effort(key: str) -> str | None:
 
 
 def _cmd(task_path: str, job: str, key: str, attempts: int, conc: int, snapshot: bool = True, effort: str | None = None,
-         bedrock: bool = False) -> list[str]:
+         bedrock: bool = False, family_id: str = "") -> list[str]:
     agent = MODELS[key][0]
     model = ladder_model(key, bedrock)
     c = [str(HARBOR), "run", "-p", task_path, "-a", agent]
@@ -179,8 +182,9 @@ def _cmd(task_path: str, job: str, key: str, attempts: int, conc: int, snapshot:
         c += ["-m", model]
     if effort and agent != "oracle":
         c += ["--ak", f"reasoning_effort={effort}"]   # claude-code: --effort / CLAUDE_CODE_EFFORT_LEVEL; codex: -c model_reasoning_effort
-    c += ["-k", str(attempts), "-n", str(conc), "-e", "daytona", "--ek", f"auto_snapshot={'true' if snapshot else 'false'}", "-o", str(JOBS), "-y", "-q",
-          "--debug", "--environment-build-timeout-multiplier", "3", "--job-name", job]
+    c += ["-k", str(attempts), "-n", str(conc), "-e", "daytona", "--ek", f"auto_snapshot={'true' if snapshot else 'false'}"]
+    c += daytona_ek(sandbox_labels(job, family_id))
+    c += ["-o", str(JOBS), "-y", "-q", "--debug", "--environment-build-timeout-multiplier", "3", "--job-name", job]
     if agent != "oracle":
         for h in _hcfg().get("harness_env_hosts", HARNESS_ENV_HOSTS):
             c += ["--allow-environment-host", h]
@@ -311,25 +315,175 @@ def scan_job(job: str, key: str) -> list[dict]:
 
 
 # ------------------------------------------------------------------------------------------ Daytona (only our resources)
+# The organisation is shared with other projects, some of which also run Harbor with the same vN__xxxxxxx trial naming, so a
+# sandbox is ours only when it carries our labels. Convention (docs/daytona-sandboxes.md):
+#   task-pipeline.managed = "true"        task-pipeline.source = the component that created it ("harbor-run" here)
+#   task-pipeline.family  = family id     task-pipeline.job    = Harbor job name
+# Values are label_value()s: [A-Za-z0-9._-], at most 63 characters, so they stay far inside Daytona's limits.
+LABEL_MANAGED = "task-pipeline.managed"
+LABEL_SOURCE = "task-pipeline.source"
+LABEL_FAMILY = "task-pipeline.family"
+LABEL_JOB = "task-pipeline.job"
+SOURCE_HARBOR_RUN = "harbor-run"
+LABEL_VALUE_MAX = 63
+_LABEL_BAD = re.compile(r"[^A-Za-z0-9._-]+")
+# Lifetime backstops for a sandbox whose Harbor process died (worker killed or restarted): Harbor's keepalive refreshes
+# activity every minute and re-arms the TTL while it owns a sandbox, so neither fires during a live trial.
+SANDBOX_AUTO_STOP_MIN = 30
+SANDBOX_TTL_MIN = 360
+
+
+class DaytonaError(RuntimeError):
+    """A Daytona API call answered with a non-2xx status (or a 2xx body that is not a listing)."""
+
+    def __init__(self, method: str, path: str, status: int | None, detail: str = ""):
+        self.status = status
+        super().__init__(f"Daytona {method} {path} -> HTTP {status}" + (f": {detail}" if detail else ""))
+
+
+def label_value(s) -> str:
+    """A label value within the convention: [A-Za-z0-9._-], starting and ending alphanumeric, at most 63 characters. A value
+    that does not fit as is keeps a readable prefix and ends in a hash of the full input, so it stays unique and stable."""
+    s = str(s)
+    v = _LABEL_BAD.sub("-", s).strip("-._")
+    if v == s and 0 < len(v) <= LABEL_VALUE_MAX:
+        return v
+    h = hashlib.sha256(s.encode()).hexdigest()[:8]
+    head = v[:LABEL_VALUE_MAX - len(h) - 1].rstrip("-._")
+    return f"{head}-{h}" if head else h
+
+
+def owned_labels(source: str = SOURCE_HARBOR_RUN, *, family: str = "", job: str = "") -> dict[str, str]:
+    """The label filter for our sandboxes of one source, narrowed to a family and/or a job when given."""
+    out = {LABEL_MANAGED: "true", LABEL_SOURCE: source}
+    if family:
+        out[LABEL_FAMILY] = label_value(family)
+    if job:
+        out[LABEL_JOB] = label_value(job)
+    return out
+
+
+def sandbox_labels(job: str, family_id: str = "", source: str = SOURCE_HARBOR_RUN) -> dict[str, str]:
+    """The labels every sandbox of this Harbor job is created with."""
+    return owned_labels(source, family=family_id or "", job=job)
+
+
+def sandbox_lifecycle() -> dict[str, int]:
+    """[harbor] sandbox_auto_stop_min / sandbox_ttl_min (re-read on every use; positive integers, else the defaults). A stop
+    deletes the sandbox at once (auto_delete_interval_mins=0)."""
+    h = _hcfg()
+
+    def minutes(name: str, default: int) -> int:
+        v = h.get(name, default)
+        return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else default
+    return {"auto_stop_interval_mins": minutes("sandbox_auto_stop_min", SANDBOX_AUTO_STOP_MIN),
+            "auto_delete_interval_mins": 0,
+            "ttl_minutes": minutes("sandbox_ttl_min", SANDBOX_TTL_MIN)}
+
+
+def daytona_ek(labels: dict[str, str]) -> list[str]:
+    """Harbor --ek arguments for our labels and the explicit auto-stop / auto-delete / TTL (Harbor's Daytona environment
+    parses each value as JSON, so labels arrive as a dict of strings and the minutes as integers)."""
+    out = ["--ek", "labels=" + json.dumps(labels, separators=(",", ":"), sort_keys=True)]
+    for k, v in sandbox_lifecycle().items():
+        out += ["--ek", f"{k}={v}"]
+    return out
+
+
 def _daytona(method: str, path: str, **kw):
     h = {"Authorization": f"Bearer {SECRETS.get('DAYTONA_API_KEY', '')}"}
     return httpx.request(method, DAYTONA + path, headers=h, timeout=30, **kw)
 
 
-def list_sandboxes() -> list[dict]:
-    """Every sandbox, following nextCursor (G12: no 200 cap)."""
-    out, cursor = [], None
+def _detail(r) -> str:
+    try:
+        j = r.json()
+        msg = j.get("message") or j.get("error") if isinstance(j, dict) else None
+    except Exception:
+        msg = None
+    return str(msg)[:160] if msg else ""
+
+
+def _get_json(path: str, params: dict):
+    """GET that raises DaytonaError on any non-2xx status: a 401 or 429 must never read as an empty listing."""
+    r = _daytona("GET", path, params=params)
+    if not 200 <= r.status_code < 300:
+        raise DaytonaError("GET", path, r.status_code, _detail(r))
+    try:
+        return r.json()
+    except ValueError:
+        raise DaytonaError("GET", path, r.status_code, "response is not JSON")
+
+
+def _has_labels(s: dict, labels: dict[str, str]) -> bool:
+    got = s.get("labels") or {}
+    return all(got.get(k) == v for k, v in labels.items())
+
+
+def list_sandboxes(labels: dict[str, str]) -> list[dict]:
+    """Our sandboxes carrying every one of these labels: filtered by the server (labels=<JSON>), including those whose delete
+    errored (includeErroredDeleted, hidden otherwise), following nextCursor. Each item is re-checked here, so a server that
+    ignored the filter can never widen a delete to other projects' sandboxes. Any non-2xx response raises DaytonaError."""
+    if (labels or {}).get(LABEL_MANAGED) != "true" or not labels.get(LABEL_SOURCE):
+        raise ValueError("list_sandboxes needs our managed and source labels; it never lists the whole organisation")
+    q = json.dumps(labels, separators=(",", ":"), sort_keys=True)
+    out, seen, cursor = [], set(), None
     for _ in range(200):
-        params = {"limit": 200}
+        params = {"limit": 200, "labels": q, "includeErroredDeleted": "true"}
         if cursor:
             params["cursor"] = cursor
-        j = _daytona("GET", "/sandbox", params=params).json()
-        items = j.get("items", []) if isinstance(j, dict) else (j or [])
-        out += items
+        j = _get_json("/sandbox", params)
+        if not isinstance(j, (dict, list)):
+            raise DaytonaError("GET", "/sandbox", 200, "unexpected listing shape")
+        items = j.get("items", []) if isinstance(j, dict) else j
+        for s in items:
+            if isinstance(s, dict) and s.get("id") and s["id"] not in seen and _has_labels(s, labels):
+                seen.add(s["id"])
+                out.append(s)
         cursor = j.get("nextCursor") if isinstance(j, dict) else None
         if not cursor or not items:
-            break
-    return out
+            return out
+    raise DaytonaError("GET", "/sandbox", 200, "listing did not end after 200 pages")
+
+
+def _empty_result() -> dict:
+    return {"found": 0, "deleted": [], "gone": [], "pending": [], "failed": []}
+
+
+def cleanup_ok(r: dict) -> bool:
+    """Every sandbox found was deleted or was already gone (404); nothing failed or is still being destroyed."""
+    return not r["failed"] and not r["pending"]
+
+
+def delete_sandboxes(items: list[dict]) -> dict:
+    """Deletes each sandbox. 2xx = deleted, 404 = already gone, a sandbox Daytona is already destroying = pending; any other
+    status or a transport error is recorded in "failed" (with the job label) and never raised, so the rest still run."""
+    res = _empty_result()
+    for s in items:
+        if (s.get("labels") or {}).get(LABEL_MANAGED) != "true":
+            raise ValueError(f"refusing to delete sandbox {s.get('id')}: it does not carry {LABEL_MANAGED}=true")
+        sid = s["id"]
+        res["found"] += 1
+        state = str(s.get("state") or "").lower()
+        if state == "destroyed":
+            res["gone"].append(sid)
+            continue
+        if state == "destroying":
+            res["pending"].append(sid)
+            continue
+        job = (s.get("labels") or {}).get(LABEL_JOB)
+        try:
+            r = _daytona("DELETE", f"/sandbox/{sid}")
+        except httpx.HTTPError as e:
+            res["failed"].append({"id": sid, "job": job, "status": None, "error": f"{type(e).__name__}: {e}"[:200]})
+            continue
+        if 200 <= r.status_code < 300:
+            res["deleted"].append(sid)
+        elif r.status_code == 404:
+            res["gone"].append(sid)
+        else:
+            res["failed"].append({"id": sid, "job": job, "status": r.status_code, "error": _detail(r)})
+    return res
 
 
 def _job_trials(job: str) -> set[str]:
@@ -341,53 +495,65 @@ def _is_daytona_job(job: str) -> bool:
     return (JOBS / job / ".daytona").exists() or ((JOBS / job).exists() and not (JOBS / job / ".mock").exists())
 
 
-def delete_trial_sandboxes(job: str, sandboxes: list[dict] | None = None) -> int:
-    """Deletes the sandboxes whose harbor.session_id names a trial of this job (our trials only)."""
+def delete_job_sandboxes(job: str) -> dict:
+    """Deletes this job's sandboxes, found by our labels on the server. A failed listing raises DaytonaError; failed deletes
+    are returned in "failed". Mock (dry-run) jobs make no Daytona call."""
     if not _is_daytona_job(job):
-        return 0
-    trials = _job_trials(job)
-    if not trials:
-        return 0
+        return _empty_result()
+    return delete_sandboxes(list_sandboxes(owned_labels(job=job)))
+
+
+def _cleanup_job(job: str, family_id: str | None) -> dict | None:
+    """End of a job (or adoption of an interrupted one): delete its sandboxes and record what happened. Never raises: the
+    sweeper retries what is left, and auto-stop / TTL remove the rest."""
     try:
-        items = sandboxes if sandboxes is not None else list_sandboxes()
-    except Exception:
-        return 0
-    n = 0
-    for s in items:
-        sid = (s.get("labels") or {}).get("harbor.session_id", "")
-        if sid and any(sid.startswith(t + "__") or sid == t for t in trials):
-            try:
-                if _daytona("DELETE", f"/sandbox/{s['id']}").status_code < 300:
-                    n += 1
-            except Exception:
-                pass
-    return n
+        r = delete_job_sandboxes(job)
+    except Exception as e:
+        emit("sandboxes.cleanup_failed", family_id, None, job=job, error=f"{type(e).__name__}: {e}"[:300])
+        return None
+    if r["deleted"]:
+        emit("sandboxes.deleted", family_id, None, job=job, count=len(r["deleted"]))
+    if r["failed"]:
+        emit("sandboxes.cleanup_failed", family_id, None, job=job, failed=r["failed"], pending=r["pending"])
+    return r
 
 
-def delete_snapshots(names: set[str]) -> list[str]:
-    """Deletes snapshots by exact name (names come only from our trial logs), paging through every page."""
+def _delete_snapshots(names: set[str]) -> tuple[list[str], list[dict]]:
+    """Deletes snapshots by exact name (names come only from our trial logs), paging through every page. A non-2xx listing
+    raises DaytonaError; a delete answered with anything but 2xx or 404 is returned as a failure."""
     names = {n for n in names if SNAP_RE.fullmatch(n)}
-    deleted = []
+    deleted: list[str] = []
+    failed: list[dict] = []
     if not names:
-        return deleted
+        return deleted, failed
     page, total = 1, 1
     while page <= total and page <= 500:
-        try:
-            j = _daytona("GET", "/snapshots", params={"limit": 100, "page": page}).json()
-        except Exception:
-            break
-        items = j.get("items", [])
-        total = int(j.get("totalPages") or 1)
+        j = _get_json("/snapshots", {"limit": 100, "page": page})
+        items = j.get("items", []) if isinstance(j, dict) else []
+        total = int(j.get("totalPages") or 1) if isinstance(j, dict) else 1
         for s in items:
             if s.get("name") in names:
                 try:
-                    if _daytona("DELETE", f"/snapshots/{s['id']}").status_code < 300:
-                        deleted.append(s["name"])
-                except Exception:
-                    pass
-        if len(deleted) == len(names) or not items:
+                    r = _daytona("DELETE", f"/snapshots/{s['id']}")
+                except httpx.HTTPError as e:
+                    failed.append({"name": s["name"], "status": None, "error": f"{type(e).__name__}: {e}"[:200]})
+                    continue
+                if 200 <= r.status_code < 300 or r.status_code == 404:
+                    deleted.append(s["name"])
+                else:
+                    failed.append({"name": s["name"], "status": r.status_code, "error": _detail(r)})
+        if len(deleted) + len(failed) == len(names) or not items:
             break
         page += 1
+    return deleted, failed
+
+
+def delete_snapshots(names: set[str]) -> list[str]:
+    """Like _delete_snapshots, raising DaytonaError when any delete failed (after trying all of them)."""
+    deleted, failed = _delete_snapshots(names)
+    if failed:
+        raise DaytonaError("DELETE", "/snapshots", failed[0]["status"], f"{len(failed)} snapshot(s) not deleted: "
+                           + ", ".join(f["name"] for f in failed[:5]))
     return deleted
 
 
@@ -439,7 +605,7 @@ async def _run_job(task_path: str, job: str, key: str, attempts: int, stop_above
         (JOBS / job / ".daytona").write_text("")
         if bedrock:
             (JOBS / job / BEDROCK_MARK).write_text("")
-        cmd = _cmd(task_path, job, key, attempts, attempts, snapshot, effort, bedrock)
+        cmd = _cmd(task_path, job, key, attempts, attempts, snapshot, effort, bedrock=bedrock, family_id=family_id)
     log = open(JOBS.parent / "logs" / f"{job}.out", "ab")
     p = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, env=_harbor_env(bedrock and mock_plan is None),
                          start_new_session=True)
@@ -482,12 +648,7 @@ async def _run_job(task_path: str, job: str, key: str, attempts: int, stop_above
         proc.unregister(p.pid)
         log.close()
         if mock_plan is None:
-            try:
-                n = await asyncio.to_thread(delete_trial_sandboxes, job)
-                if n:
-                    emit("sandboxes.deleted", family_id, None, job=job, count=n)
-            except Exception:
-                pass
+            await asyncio.to_thread(_cleanup_job, job, family_id)
     trials = scan_job(job, key)
     for t in trials:
         if t["status"] == "running":
@@ -500,7 +661,7 @@ async def _run_job(task_path: str, job: str, key: str, attempts: int, stop_above
     return trials
 
 
-def _adopt(job: str, key: str) -> list[dict] | None:
+def _adopt(job: str, key: str, family_id: str | None = None) -> list[dict] | None:
     """A job folder from an earlier attempt of this same step (worker restart or retry): reuse it, never start a duplicate.
     A finished job is reused as is; an interrupted one has its processes and sandboxes killed and its unfinished trials
     become errors (replaced)."""
@@ -509,10 +670,7 @@ def _adopt(job: str, key: str) -> list[dict] | None:
         return None
     if not (d / ".pipeline-done.json").exists():
         proc.kill_registered(job=job)
-        try:
-            delete_trial_sandboxes(job)
-        except Exception:
-            pass
+        _cleanup_job(job, family_id)
     trials = scan_job(job, key)
     for t in trials:
         if t["status"] == "running":
@@ -564,7 +722,7 @@ async def run_stage(inp: dict) -> dict:
     need = attempts
     poll_s = 2.0 if dr else float(_hcfg().get("poll_s", 30))
     async def one_job(job: str, n: int, lim, passes_so_far: int, snapshot: bool) -> list[dict]:
-        trials = _adopt(job, key)
+        trials = _adopt(job, key, family_id)
         if trials is not None:
             return trials
         rid = None
@@ -715,8 +873,9 @@ def _job_snapshots(job: str) -> set[str]:
 
 
 def cleanup_family_sync(fid: str, keep_version: int = 0) -> dict:
-    """G12: on finish or drop. Kills any process left for the family, deletes every sandbox our job folders name, and every
-    snapshot from our trial logs except the final version's."""
+    """G12: on finish or drop. Kills any process left for the family, deletes every sandbox labelled with this family, and
+    every snapshot from our trial logs except the final version's. Failures and errors are recorded in family.cleaned
+    (ok=false); cleanup_family then fails the activity so Temporal retries it, and the sweeper retries after that."""
     killed = proc.kill_registered(family_id=fid)
     # belt and braces: Harbor or mock processes for this family that are not registered (e.g. from before wave 1)
     try:
@@ -735,38 +894,57 @@ def cleanup_family_sync(fid: str, keep_version: int = 0) -> dict:
         pass
     jobs = _family_jobs(fid)
     real = [j for j in jobs if _is_daytona_job(j)]
-    sandboxes = 0
+    sbx = _empty_result()
     snaps_deleted: list[str] = []
+    snap_failures: list[dict] = []
+    errors: list[str] = []
     if real:
         try:
-            items = list_sandboxes()
-        except Exception:
-            items = []
-        for j in real:
-            sandboxes += delete_trial_sandboxes(j, items)
+            sbx = delete_sandboxes(list_sandboxes(owned_labels(family=fid)))
+        except Exception as e:
+            errors.append(f"sandboxes: {type(e).__name__}: {e}"[:300])
         keep = set()
         if keep_version:
             for j in real:
                 if j.startswith(f"{fid}-v{keep_version}-") and "-clean-" not in j:
                     keep |= _job_snapshots(j)
         names = set().union(*[_job_snapshots(j) for j in real]) - keep
-        snaps_deleted = delete_snapshots(names)
-    res = {"jobs": len(jobs), "daytona_jobs": len(real), "killed": killed, "sandboxes_deleted": sandboxes,
-           "snapshots_deleted": snaps_deleted, "kept_version": keep_version}
+        try:
+            snaps_deleted, snap_failures = _delete_snapshots(names)
+        except Exception as e:
+            errors.append(f"snapshots: {type(e).__name__}: {e}"[:300])
+    res = {"jobs": len(jobs), "daytona_jobs": len(real), "killed": killed,
+           "sandboxes_found": sbx["found"], "sandboxes_deleted": len(sbx["deleted"]), "sandboxes_gone": len(sbx["gone"]),
+           "sandboxes_pending": sbx["pending"], "sandbox_failures": sbx["failed"],
+           "snapshots_deleted": snaps_deleted, "snapshot_failures": snap_failures, "kept_version": keep_version,
+           "errors": errors, "ok": not (errors or sbx["failed"] or snap_failures)}
     emit("family.cleaned", fid, None, **res)
     return res
 
 
 async def cleanup_family(inp: dict) -> dict:
-    return await asyncio.to_thread(cleanup_family_sync, inp["family_id"], int(inp.get("keep_version") or 0))
+    res = await asyncio.to_thread(cleanup_family_sync, inp["family_id"], int(inp.get("keep_version") or 0))
+    if not res["ok"]:
+        n = len(res["sandbox_failures"]) + len(res["snapshot_failures"])
+        raise ApplicationError(f"Daytona clean-up incomplete: {n} delete(s) failed; " + "; ".join(res["errors"])[:500],
+                               type="DaytonaCleanupIncomplete")
+    return res
 
 
 SWEPT = RUN / "swept.json"
 
 
+def _save_swept(done: dict):
+    tmp = SWEPT.with_name(SWEPT.name + ".tmp")
+    tmp.write_text(json.dumps(done))
+    tmp.replace(SWEPT)
+
+
 def sweep_once() -> dict:
-    """Periodic sweeper: sandboxes of finished (not running) Daytona jobs, and snapshots of finished families except the final
-    version's. Only names from our own job folders are ever deleted."""
+    """Periodic sweeper (G12): the sandboxes of finished (not running) Daytona jobs, found with one server-side label filter,
+    and the snapshots of finished families except the final version's. A job is marked swept only when every delete of its
+    sandboxes succeeded or returned 404 (snapshots: when none of its snapshot deletes failed), so anything that failed is
+    retried on the next run; failures and listing errors are reported in sweeper.cleaned."""
     try:
         done = json.loads(SWEPT.read_text()) if SWEPT.exists() else {}
     except Exception:
@@ -774,13 +952,28 @@ def sweep_once() -> dict:
     live = proc.live_jobs()
     jobs = [d.name for d in JOBS.iterdir() if d.is_dir() and (d / ".daytona").exists() and d.name not in live
             and (d / ".pipeline-done.json").exists() and not done.get("sbx:" + d.name)]
-    sbx = 0
+    res = {"jobs_checked": len(jobs), "jobs_swept": 0, "sandboxes_deleted": 0, "sandboxes_gone": 0, "sandboxes_pending": [],
+           "sandbox_failures": [], "snapshots_deleted": [], "snapshot_failures": [], "errors": []}
     if jobs:
-        items = list_sandboxes()
-        for j in jobs:
-            sbx += delete_trial_sandboxes(j, items)
-            done["sbx:" + j] = time.time()
-    snap_names = set()
+        try:
+            ours = list_sandboxes(owned_labels())
+        except Exception as e:
+            ours = None
+            res["errors"].append(f"sandbox listing: {type(e).__name__}: {e}"[:300])
+        if ours is not None:
+            by_job: dict[str, list[dict]] = {}
+            for s in ours:
+                by_job.setdefault((s.get("labels") or {}).get(LABEL_JOB, ""), []).append(s)
+            for j in jobs:
+                r = delete_sandboxes(by_job.get(label_value(j), []))
+                res["sandboxes_deleted"] += len(r["deleted"])
+                res["sandboxes_gone"] += len(r["gone"])
+                res["sandboxes_pending"] += r["pending"]
+                res["sandbox_failures"] += r["failed"]
+                if cleanup_ok(r):
+                    done["sbx:" + j] = time.time()
+                    res["jobs_swept"] += 1
+            _save_swept(done)
     # families that finished: delete snapshots of their non-final versions
     fams = {}
     for d in JOBS.iterdir():
@@ -789,6 +982,7 @@ def sweep_once() -> dict:
         m = re.match(r"(.+)-v(\d+)-", d.name)
         if m:
             fams.setdefault(m.group(1), []).append((int(m.group(2)), d.name))
+    snap_jobs: dict[str, set[str]] = {}
     for fid, js in fams.items():
         row = db.family_row(fid)
         if not row or row["status"] not in ("final", "failed", "dropped", "rejected"):
@@ -799,11 +993,22 @@ def sweep_once() -> dict:
                 continue
             if keep_v is not None and v == keep_v and "-clean-" not in j:
                 continue
-            snap_names |= _job_snapshots(j)
-            done["snap:" + j] = time.time()
-    deleted = delete_snapshots(snap_names) if snap_names else []
-    SWEPT.write_text(json.dumps(done))
-    res = {"sandboxes_deleted": sbx, "snapshots_deleted": deleted, "jobs_checked": len(jobs)}
-    if sbx or deleted:
+            snap_jobs[j] = _job_snapshots(j)
+    names = set().union(*snap_jobs.values()) if snap_jobs else set()
+    bad: set[str] | None = set()
+    if names:
+        try:
+            res["snapshots_deleted"], res["snapshot_failures"] = _delete_snapshots(names)
+            bad = {f["name"] for f in res["snapshot_failures"]}
+        except Exception as e:
+            bad = None
+            res["errors"].append(f"snapshot listing: {type(e).__name__}: {e}"[:300])
+    if bad is not None:
+        for j, ns in snap_jobs.items():
+            if not ns & bad:
+                done["snap:" + j] = time.time()
+    _save_swept(done)
+    res["ok"] = not (res["errors"] or res["sandbox_failures"] or res["snapshot_failures"])
+    if res["sandboxes_deleted"] or res["snapshots_deleted"] or not res["ok"]:
         emit("sweeper.cleaned", None, None, **res)
     return res

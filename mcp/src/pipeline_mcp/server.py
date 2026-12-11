@@ -569,7 +569,11 @@ def describe(e: dict) -> str:
     if t == "family.tagged":
         return "tagged: " + ", ".join(map(str, p.get("tags") or []))
     if t == "family.cleaned":
-        return f"cleaned up: {p.get('sandboxes_deleted', 0)} sandboxes, {len(p.get('snapshots_deleted') or [])} snapshots deleted, kept v{p.get('kept_version')}"
+        out = f"cleaned up: {p.get('sandboxes_deleted', 0)} sandboxes, {len(p.get('snapshots_deleted') or [])} snapshots deleted, kept v{p.get('kept_version')}"
+        if p.get("ok") is False:
+            n = len(p.get("sandbox_failures") or []) + len(p.get("snapshot_failures") or [])
+            out += f"; INCOMPLETE: {n} delete(s) failed" + (f", {clip('; '.join(p.get('errors') or []), 160)}" if p.get("errors") else "")
+        return out
     if t == "design.finished":
         return f"design finished ({p.get('engine')}): {'ok' if p.get('ok') else 'failed'}"
     if t == "version.created":
