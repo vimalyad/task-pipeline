@@ -1,0 +1,126 @@
+# Checks every pull request and every push to main. The five jobs run in parallel and need nothing from the pipeline
+# host: tests that read /home/coder, the live database or live services skip themselves here.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels its older run; runs on main are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  worker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2 (no major tags are published)
+        with:
+          version: "0.13.10"
+          python-version: "3.12"
+          working-directory: worker
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          cache-suffix: worker
+      - run: uv sync --locked
+      - name: pytest
+        run: uv run --no-sync --with 'pytest>=9,<10' python -m pytest tests -q -rs
+
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: shellcheck
+        # run.sh skips shellcheck when it is missing; make sure it is there so the scripts are linted
+        run: |
+          command -v shellcheck >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q shellcheck; }
+          shellcheck --version
+      - run: bash deploy/tests/run.sh
+
+  api:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: api
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+          cache-dependency-path: api/pom.xml
+      - run: mvn -B -ntp test
+
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+
+  mcp:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: mcp
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2 (no major tags are published)
+        with:
+          version: "0.13.10"
+          python-version: "3.12"
+          working-directory: mcp
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          cache-suffix: mcp
+      - run: uv sync --locked
+      - name: import check
+        # test_all.py and test_client.py drive a running server over HTTP, so CI imports the package, builds the tool
+        # list and the HTTP app, and byte-compiles the two scripts
+        run: |
+          uv run --no-sync python - <<'PY'
+          import asyncio
+
+          import pipeline_mcp.__main__  # noqa: F401
+          import pipeline_mcp.httpauth  # noqa: F401
+          from pipeline_mcp.server import mcp
+
+          tools = asyncio.run(mcp.list_tools())
+          assert tools, "no tools registered"
+          mcp.streamable_http_app()
+          print(f"pipeline_mcp imports, {len(tools)} tools registered")
+          PY
+          uv run --no-sync python -m py_compile test_all.py test_client.py

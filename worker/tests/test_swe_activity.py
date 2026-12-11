@@ -1,8 +1,14 @@
 """Tests for the SweBuild Temporal activity: event emission and result shape (fakes, no git/docker)."""
 import asyncio
+from pathlib import Path
 
 import pytest
 from temporalio.exceptions import ApplicationError
+
+# The activity imports pipeline_worker.config, which creates its folders under /home/coder/pipeline/data on import.
+# Off the pipeline host (in CI) that folder is absent and cannot be created, so this module runs on the host only.
+if not Path("/home/coder/pipeline/data").is_dir():
+    pytest.skip("needs the pipeline host: /home/coder/pipeline/data is absent", allow_module_level=True)
 
 from pipeline_worker.swe import activity as swe_activity
 from pipeline_worker.swe import run as swe_run
