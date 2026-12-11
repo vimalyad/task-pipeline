@@ -1,7 +1,9 @@
 # Realm TerminalCraft: today's behaviour, written down as data.
-# Nothing reads this file yet. The running pipeline still takes these values from TaskFamilyWorkflowImpl (runLadder,
-# computeTier, decide), worker/pipeline_worker (validation.py, qc.py, drafter.py, harbor_runs.py), config/pipeline.toml
-# and the publisher. worker/tests/test_profiles.py fails if this file drifts from that code.
+# A new family is pinned to this file and runs its [[evaluate.stages]] ladder and [decide] tiers and rules
+# (TaskFamilyWorkflowImpl.runProfileLadder, pipeline.profile.LadderSpec). The rest is still read from the code:
+# TaskFamilyWorkflowImpl (decide), worker/pipeline_worker (validation.py, qc.py, drafter.py, harbor_runs.py),
+# config/pipeline.toml and the publisher. Families from before pinning keep runLadder and computeTier.
+# worker/tests/test_profiles.py fails if this file drifts from that code.
 
 [profile]
 schema_version = 1

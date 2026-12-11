@@ -80,6 +80,15 @@ def test_run_if_says_which_stages_ran():
             assert REALM.should_run(name, before) == (name in lad), (r["id"], name, lad)
 
 
+def test_run_if_on_a_stage_that_never_ran_is_false():
+    # as in the workflow: once Sol is skipped, Opus (run_if "sol.passes <= 4") is skipped too
+    too_easy = {"luna": {"passes": 4}, "haiku": {"passes": 4}}
+    assert REALM.should_run("sol", too_easy) is False
+    assert REALM.should_run("opus", too_easy) is False
+    assert REALM.should_run("opus", {**too_easy, "sol": {"passes": 4}}) is True
+    assert REALM.should_run("luna", {}) is True
+
+
 def test_missing_stage_leaves_the_tier_undecided():
     d = REALM.tier_rules.explain({"luna": {"passes": 0}, "haiku": {"passes": 1}})
     assert d.tier is None and d.missing_stage == "sol"

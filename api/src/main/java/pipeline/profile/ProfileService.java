@@ -27,7 +27,8 @@ public class ProfileService {
     private final String defaultProfile;
     private final Map<String, Loaded> bySha = new ConcurrentHashMap<>();
 
-    public record Loaded(String id, String sha256, Path folder, TierRules rules, List<String> stages) { }
+    /** data: the parsed profile.toml (LadderSpec.fromProfile reads the ladder from it). */
+    public record Loaded(String id, String sha256, Path folder, TierRules rules, List<String> stages, Map<String, Object> data) { }
 
     public ProfileService(@Value("${pipeline.profiles-dir:/home/coder/pipeline/profiles}") String profilesDir,
                           @Value("${pipeline.data-dir}") String dataDir,
@@ -96,7 +97,7 @@ public class ProfileService {
         List<String> tiers = new ArrayList<>();
         for (Object t : decide.get("tiers") instanceof List<?> l ? l : List.of()) tiers.add(String.valueOf(t));
         TierRules rules = new TierRules(decide.get("rules") instanceof List<?> l ? l : List.of(), tiers, stages);
-        return new Loaded(id, sha256, folder, rules, List.copyOf(stages));
+        return new Loaded(id, sha256, folder, rules, List.copyOf(stages), data);
     }
 
     @SuppressWarnings("unchecked")
@@ -104,14 +105,21 @@ public class ProfileService {
         return data.get(key) instanceof Map<?, ?> m ? (Map<String, Object>) m : Map.of();
     }
 
-    /** The profile a new family is pinned to: its id and hash, with a write-once copy kept in the archive. */
+    /**
+     * The profile a new family is pinned to: its id and hash, with a write-once copy kept in the archive. What is returned is
+     * read back from that archived copy, whose content is checked to have the hash, so a profile edited while it was
+     * pinned can never pair one content with another content's hash.
+     */
     public Loaded pin(String profileId) throws IOException {
         if (profileId == null || !profileId.matches("[a-z0-9][a-z0-9-]*")) throw new IllegalArgumentException("bad profile id " + profileId);
         Path folder = profilesDir.resolve(profileId);
         String sha = hash(folder);
         Loaded p = load(folder, sha);
         if (!p.id().equals(profileId)) throw new IllegalArgumentException(folder + ": [profile] id is " + p.id() + ", not " + profileId);
-        archive(folder, sha);
+        Path copy = archive(folder, sha);
+        if (!hash(copy).equals(sha)) throw new IOException(copy + " does not have the hash " + sha);
+        p = load(copy, sha);
+        if (!p.id().equals(profileId)) throw new IllegalArgumentException(copy + ": [profile] id is " + p.id() + ", not " + profileId);
         bySha.putIfAbsent(sha, p);
         return p;
     }
