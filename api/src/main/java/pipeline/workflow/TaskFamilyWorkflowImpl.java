@@ -12,6 +12,8 @@ import io.temporal.workflow.CancellationScope;
 import io.temporal.workflow.Promise;
 import io.temporal.workflow.Workflow;
 import org.slf4j.Logger;
+import pipeline.profile.LadderSpec;
+import pipeline.profile.TierRules;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -19,7 +21,8 @@ import java.util.*;
 
 /**
  * One task family: design, build, validate, oracle, QC, human instruction gate, model ladder, then up to N hardening rounds.
- * Tier rules are code. Agents only design, build and revise; a human writes every version's instruction.md.
+ * Tier rules are code (runLadder, computeTier) or, for a family pinned to a profile, that profile's ladder and rules held as
+ * data in the workflow input (runProfileLadder). Agents only design, build and revise; a human writes every version's instruction.md.
  *
  * Holds (wave 1, G05): a family waits while any hold is present (user, error, budget, qc, instruction, usage_limit) or,
  * unless it is a dry-run family, while the pipeline is globally paused. Each hold has its own release.
@@ -104,6 +107,12 @@ public class TaskFamilyWorkflowImpl implements TaskFamilyWorkflow {
      *  accept (evaluated only when an accept is pending at finish), and further accepts while finishing are ignored. */
     static final String V_ACCEPT_FINALIZE = "accept-finalize";
     private boolean finalizeOnAccept;
+    /** Change id (profile-driven ladder): a family whose input carries its pinned profile's ladder ({@code profile.ladder},
+     *  written by FamilyService when the family is created) runs that ladder and decides its tier with that profile's rules
+     *  (runProfileLadder, rerunProfileStep). Checked once per run, and only when the input has a ladder, so families
+     *  created before profiles were pinned, and every history recorded before the deploy, keep runLadder and computeTier. */
+    static final String V_PROFILE_LADDER = "profile-ladder";
+    private LadderSpec profileLadder;          // non-null: this run's ladder and tier rules come from the pinned profile
     private boolean repairFromHoldOk;          // true while this run waits in a qc hold that supports repair_from_hold
     private Map<String, Object> pendingRepair; // the accepted repair_from_hold action (with its feedback)
     private int holdRepairs = 0;
@@ -379,6 +388,14 @@ public class TaskFamilyWorkflowImpl implements TaskFamilyWorkflow {
         if (!stageSnapshot.isEmpty() || !stageOverrides.isEmpty()) ctx.put("stages", mergedStages());
         if (dryrun) ctx.put("dryrun", input.get("dryrun"));
         ctx.put("oracle_runs", oracleRuns);
+        if (input.get("profile") instanceof Map<?, ?> pm && pm.get("ladder") instanceof Map<?, ?> lm
+                && Workflow.getVersion(V_PROFILE_LADDER, Workflow.DEFAULT_VERSION, 1) >= 1) {
+            try {
+                profileLadder = LadderSpec.of((Map<String, Object>) lm);
+            } catch (RuntimeException e) {
+                log.warn("family {}: the ladder of profile {} cannot be run ({}); using the built-in ladder", familyId, pm.get("id"), e.toString());
+            }
+        }
 
         Map<String, Object> cont = input.get("continuation") instanceof Map<?, ?> cm ? (Map<String, Object>) cm : null;
         Map<String, Object> rework = input.get("rework") instanceof Map<?, ?> rm ? (Map<String, Object>) rm : null;
@@ -579,7 +596,7 @@ public class TaskFamilyWorkflowImpl implements TaskFamilyWorkflow {
 
             instructionGate(version, parent);
 
-            Map<String, Object> ladder = runLadder(version, taskPath);
+            Map<String, Object> ladder = profileLadder != null ? runProfileLadder(version, taskPath) : runLadder(version, taskPath);
             ladders.put("v" + version, ladder);
             String tier = String.valueOf(ladder.get("tier"));
             emit("tier.decided", version, ladder);
@@ -800,6 +817,104 @@ public class TaskFamilyWorkflowImpl implements TaskFamilyWorkflow {
         return O <= 2 ? "HARD" : "MEDIUM";
     }
 
+    /**
+     * runLadder for a family pinned to a profile: the profile's steps in order (a group's stages in parallel, the others one
+     * by one), each stage only when its run_if holds on the stages before it, with the profile's attempts and early-stop
+     * limits; then the first tier rule that holds. Every stage goes through callStage, so replacement rounds, usage-limit
+     * waits and the inconclusive error hold are those of runLadder. The ladder map has runLadder's keys in runLadder's order.
+     */
+    private Map<String, Object> runProfileLadder(int v, String path) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        List<Object> jobs = new ArrayList<>();
+        List<Object> snaps = new ArrayList<>();
+        out.put("snapshots", snaps);
+        for (List<LadderSpec.Stage> step : profileLadder.steps()) {
+            List<LadderSpec.Stage> run = profileLadder.runnable(step, out);
+            if (run.isEmpty()) continue;
+            setStage("ladder v" + v + ": " + LadderSpec.names(run, " + "));
+            List<Map<String, Object>> res = runLadderStep(v, path, run, null);
+            for (Map<String, Object> r : res) jobs.addAll(list(r.get("jobs")));
+            for (Map<String, Object> r : res) addSnaps(snaps, r);
+            for (int i = 0; i < run.size(); i++) out.put(run.get(i).name(), counts(res.get(i)));
+            out.putIfAbsent("jobs", jobs);
+        }
+        out.putIfAbsent("jobs", jobs);
+        TierRules.Decision d = profileLadder.decide(out);
+        if (d.tier() == null) {
+            // the profile skipped a stage its own rules need: record why, and the lowest tier (tier.shadow reports it)
+            Map<String, Object> u = new LinkedHashMap<>();
+            u.put("rule", d.rule());
+            u.put("missing_stage", d.missingStage());
+            out.put("tier_undecided", u);
+        }
+        out.put("tier", d.tier() == null ? "NONE" : d.tier());
+        return out;
+    }
+
+    /** One ladder step: a single stage directly, several stages (one group) in parallel like Luna + Haiku in runLadder. */
+    private List<Map<String, Object>> runLadderStep(int v, String path, List<LadderSpec.Stage> step, String label) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        if (step.size() == 1) {
+            LadderSpec.Stage s = step.get(0);
+            out.add(callStage(v, path, s.model(), s.attempts(), s.stopAbove(), label, true));
+            return out;
+        }
+        inParallel = true;
+        try {
+            List<Promise<Map<String, Object>>> ps = new ArrayList<>();
+            for (LadderSpec.Stage s : step)
+                ps.add(Async.function(() -> callStage(v, path, s.model(), s.attempts(), s.stopAbove(), label, true)));
+            for (Promise<Map<String, Object>> pr : ps) out.add(pr.get());
+        } finally {
+            inParallel = false;
+        }
+        return out;
+    }
+
+    /** rerun_ladder_stage for a family pinned to a profile: stage names one step (a group, or a stage outside any group). */
+    @SuppressWarnings("unchecked")
+    private void rerunProfileStep(Map<String, Object> a, int v, String p) {
+        String st = String.valueOf(a.get("stage"));
+        if (!instructionSha.containsKey(v)) { noteAction(a, "rejected", "v" + v + " has not passed the instruction gate"); return; }
+        Map<String, Object> lad = ladders.get("v" + v) instanceof Map<?, ?> m ? new LinkedHashMap<>((Map<String, Object>) m) : new LinkedHashMap<>();
+        String label = "rr" + (++rerunSeq);
+        List<Object> jobs = new ArrayList<>(list(lad.get("jobs")));
+        Map<String, Object> reruns = lad.get("reruns") instanceof Map<?, ?> rr ? new LinkedHashMap<>((Map<String, Object>) rr) : new LinkedHashMap<>();
+        List<LadderSpec.Stage> step = profileLadder.step(st);
+        if (step == null) { noteAction(a, "rejected", "stage must be " + profileLadder.stepChoices()); return; }
+        List<String> models = new ArrayList<>();
+        for (LadderSpec.Stage s : step) models.add(s.name());
+        setStage("rerun ladder v" + v + ": " + LadderSpec.names(step, " + "));
+        List<Map<String, Object>> res = runLadderStep(v, p, step, label);
+        for (int i = 0; i < step.size(); i++) {
+            String name = step.get(i).name();
+            if (lad.get(name) != null) reruns.put(name + "@" + label, lad.get(name));
+            lad.put(name, counts(res.get(i)));
+            jobs.addAll(list(res.get(i).get("jobs")));
+        }
+        lad.put("jobs", jobs);
+        lad.put("reruns", reruns);
+        String old = lad.get("tier") == null ? null : String.valueOf(lad.get("tier"));
+        String nt = profileLadder.decide(lad).tier();
+        Map<String, Object> ex = new LinkedHashMap<>();
+        ex.put("models", models);
+        for (String m : models) ex.put(m, lad.get(m));
+        ex.put("previous_tier", old);
+        if (nt != null) {
+            lad.remove("tier_undecided");
+            lad.put("tier", nt);
+            lad.put("rerun", label);
+            ladders.put("v" + v, lad);
+            emit("tier.decided", v, lad);
+            recomputeBest();
+            ex.put("tier", nt);
+            noteAction(a, "completed", "reran " + st + " on v" + v + "; tier " + old + " -> " + nt, ex);
+        } else {
+            ladders.put("v" + v, lad);
+            noteAction(a, "completed", "reran " + st + " on v" + v + "; tier kept (" + old + "): the stage the rules need next was never run", ex);
+        }
+    }
+
     // ---------------------------------------------------------------- stage actions (controls phase)
     /** Runs queued step actions at a step boundary. use_version throws RedirectException (caught in run()). */
     private void processActions() {
@@ -864,6 +979,7 @@ public class TaskFamilyWorkflowImpl implements TaskFamilyWorkflow {
                                 "report_path", String.valueOf(r.get("report_path")), "released_qc_hold", released));
             }
             case "rerun_ladder_stage" -> {
+                if (profileLadder != null) { rerunProfileStep(a, v, p); return; }
                 String st = String.valueOf(a.get("stage"));
                 if (!instructionSha.containsKey(v)) { noteAction(a, "rejected", "v" + v + " has not passed the instruction gate"); return; }
                 Map<String, Object> lad = ladders.get("v" + v) instanceof Map<?, ?> m ? new LinkedHashMap<>((Map<String, Object>) m) : new LinkedHashMap<>();

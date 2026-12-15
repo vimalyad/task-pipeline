@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 import pipeline.TemporalConfig;
 import pipeline.events.EventBus;
+import pipeline.profile.LadderSpec;
 import pipeline.profile.ProfileService;
 import pipeline.settings.StageConfigService;
 import pipeline.workflow.TaskFamilyWorkflow;
@@ -101,6 +102,10 @@ public class FamilyService {
         if (!dry) { input.remove("dryrun"); input.remove("timeouts"); }
         else for (String k : List.of("hardening_rounds", "hardening_mode", "max_build_repairs", "oracle_runs"))
             if (extra.get(k) != null) { input.put(k, extra.get(k)); if (k.equals("hardening_rounds")) input.put("max_revisions", extra.get(k)); }
+        // The pin goes into the input, so the workflow runs the pinned profile's ladder and tier rules (and replays them).
+        input.remove("profile");
+        Pin pin = pinProfile(id);
+        if (pin.input() != null) input.put("profile", pin.input());
         TaskFamilyWorkflow wf = temporal.newWorkflowStub(TaskFamilyWorkflow.class, WorkflowOptions.newBuilder()
                 .setWorkflowId("family-" + id).setTaskQueue(TemporalConfig.JAVA_QUEUE).build());
         try {
@@ -109,28 +114,39 @@ public class FamilyService {
             log.warn("family {}: workflow already started (retried create); publishing family.created again (idempotent)", id);
         }
         bus.publish("family.created", id, null, input);
-        pinProfile(id);
+        try {
+            bus.publish("family.profile", id, null, pin.event());
+        } catch (Exception e) {
+            log.warn("family {}: family.profile not published: {}", id, e.toString());
+        }
         return new Created(id, paused);
     }
 
-    /** Records the profile (and its content hash) a new family starts with. Never fails the create: a family that could
-     *  not be pinned keeps NULL and is treated like the families from before profiles. */
-    private void pinProfile(String id) {
+    /** event: the family.profile payload; input: the workflow's {@code profile} input {id, sha256, ladder}, null when not pinned. */
+    record Pin(Map<String, Object> event, Map<String, Object> input) { }
+
+    /**
+     * The profile (and its content hash) a new family starts with, and the ladder the workflow runs from it. Never fails the
+     * create: a family that could not be pinned (the profile does not load, or the workflow cannot run its ladder) keeps
+     * NULL and is treated like the families from before profiles (the built-in ladder and tier rules).
+     */
+    Pin pinProfile(String id) {
         Map<String, Object> p = new LinkedHashMap<>();
         try {
             ProfileService.Loaded pin = profiles.pin(profiles.defaultProfile());
+            Map<String, Object> in = new LinkedHashMap<>();
+            in.put("id", pin.id());
+            in.put("sha256", pin.sha256());
+            in.put("ladder", LadderSpec.fromProfile(pin.data()));
             p.put("profile_id", pin.id());
             p.put("profile_sha256", pin.sha256());
+            return new Pin(p, in);
         } catch (Exception e) {
             log.warn("family {}: profile {} not pinned: {}", id, profiles.defaultProfile(), e.toString());
             p.put("profile_id", null);
             p.put("requested", profiles.defaultProfile());
             p.put("error", e.toString());
-        }
-        try {
-            bus.publish("family.profile", id, null, p);
-        } catch (Exception e) {
-            log.warn("family {}: family.profile not published: {}", id, e.toString());
+            return new Pin(p, null);
         }
     }
 

@@ -15,7 +15,7 @@ from types import MappingProxyType
 from typing import Mapping
 
 from .contracts import ACTION_MODES, Capability
-from .tiers import RuleError, TierRules, compile_expr
+from .tiers import MissingStage, RuleError, TierRules, compile_expr
 
 PROFILES_DIR = Path(__file__).resolve().parents[3] / "profiles"
 SCHEMA_VERSION = 1
@@ -74,12 +74,16 @@ class Profile:
         return self.tier_rules.decide(ladder)
 
     def should_run(self, stage: str, ladder: dict) -> bool:
-        """Whether a stage runs, given the stages before it (its run_if; no run_if = always)."""
+        """Whether a stage runs, given the stages before it (its run_if; no run_if = always). A run_if that names a stage
+        which never ran is false: the workflow (pipeline.profile.LadderSpec.runnable) skips that stage too."""
         s = self.stage(stage)
         if not s.run_if:
             return True
         fn, _ = compile_expr(s.run_if)
-        return bool(fn(ladder))
+        try:
+            return bool(fn(ladder))
+        except MissingStage:
+            return False
 
     def action(self, capability: Capability | str) -> str:
         return self.actions.get(Capability(capability).value, "auto")

@@ -41,7 +41,8 @@ public interface TaskFamilyWorkflow {
 
     /**
      * A human stage action: {id, action, version?, stage?, reason?, parent?, actor}. action: rerun_validate | rerun_oracle |
-     * rerun_qc | rerun_ladder_stage (stage luna_haiku|sol|opus) | retry_stage | skip_stage (stage qc|final_qc, reason) |
+     * rerun_qc | rerun_ladder_stage (stage luna_haiku|sol|opus; for a family pinned to a profile, a group or ungrouped stage
+     * of the profile's ladder) | retry_stage | skip_stage (stage qc|final_qc, reason) |
      * use_version (a manual version). Handled deterministically between activities; outcomes are action.* events.
      */
     @SignalMethod
