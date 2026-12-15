@@ -499,7 +499,9 @@ finishing" (phase-record was accepted at 19:41 with neither).
 
 **Restart quiet check.** `pipeline quiet` (`python -m pipeline_worker.health --quiet`, exit 0 when quiet) requires all of these:
 - no `harbor run` process;
-- no codex, claude or bwrap process;
+- no codex, claude or bwrap process, except a session someone runs at a terminal (it has a controlling tty and no
+  `pipeline-*` service among its parents). Such sessions are reported as `interactive`. If systemd cannot be asked for
+  the services, every such process counts;
 - no event in the last 2 minutes;
 - empty process registries `data/run/procs/` and `data/run/procs-drafter/`.
 

@@ -128,9 +128,49 @@ def _live_procs() -> dict:
 QUIET_SERVICES = {"pipeline-api", "pipeline-worker", "pipeline-instruction-drafter"}
 
 
+def _proc_parent_tty(pid: int) -> tuple[int, int] | None:
+    """(parent pid, controlling tty number) of a process, from /proc; None once it is gone."""
+    try:
+        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        return int(fields[1]), int(fields[4])
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def _pipeline_service_pids() -> set[int]:
+    """Main PIDs of the running pipeline-* services; empty when systemd cannot be asked."""
+    rc, out = _sh(["systemctl", "list-units", "--type=service", "--state=running", "--no-legend", "--plain",
+                   "pipeline-*"])
+    units = [line.split()[0] for line in out.splitlines() if line.strip()] if rc == 0 else []
+    if not units:
+        return set()
+    rc, out = _sh(["systemctl", "show", "-p", "MainPID", "--value", *units])
+    return {int(x) for x in out.split() if x.isdigit() and int(x) > 0} if rc == 0 else set()
+
+
+def _interactive(pid: int, services: set[int]) -> bool:
+    """Someone's terminal session: the process has a controlling tty and no pipeline service among its parents. A
+    restart of the services cannot cut it off. A process without a tty (an orphaned step) is never interactive."""
+    info = _proc_parent_tty(pid)
+    if info is None or info[1] == 0:
+        return False
+    seen = set()
+    while pid > 1 and pid not in seen:
+        if pid in services:
+            return False
+        seen.add(pid)
+        info = _proc_parent_tty(pid)
+        if info is None:
+            break
+        pid = info[0]
+    return True
+
+
 def quiet_state(strict: bool = True, idle_s: int = 120) -> dict:
     """Is it safe to restart the API or the worker? All must hold: no `harbor run` process, no codex / claude / bwrap
     process, no event in the last idle_s seconds, and the process registries (data/run/procs/, data/run/procs-drafter/) empty.
+    A codex / claude / bwrap process someone runs at a terminal (see _interactive) is reported but does not count; when
+    systemd cannot be asked for the pipeline services, every such process counts.
     strict=True (operators, bin/pipeline): any registry file counts, because a step can have finished its process and still be
     archiving. strict=False (the health agent restarting a FAILED service): only registry entries whose process is alive."""
     from . import proc
@@ -138,7 +178,10 @@ def quiet_state(strict: bool = True, idle_s: int = 120) -> dict:
         rc, out = _sh(["pgrep", "-af", pattern])
         return [l for l in out.splitlines() if l.strip() and "pgrep" not in l]
     harbor = pg(r"harbor run")
-    agents = [l for l in pg(r"(^|/)(codex|claude|bwrap)( |$)") if "pipeline_worker.health" not in l]
+    found = [l for l in pg(r"(^|/)(codex|claude|bwrap)( |$)") if "pipeline_worker.health" not in l]
+    services = _pipeline_service_pids()
+    interactive = [l for l in found if services and _interactive(int(l.split()[0]), services)]
+    agents = [l for l in found if l not in interactive]
     try:
         last = _q("select max(ts) from events")[0][0]
         idle = (_now() - last).total_seconds() if last else 1e9
@@ -166,8 +209,8 @@ def quiet_state(strict: bool = True, idle_s: int = 120) -> dict:
     if reg_block:
         reasons.append(f"{len(reg_block)} entr{'y' if len(reg_block) == 1 else 'ies'} in the process registry "
                        f"({', '.join(r['file'] for r in reg_block[:4])})")
-    return {"quiet": not reasons, "reasons": reasons, "harbor": len(harbor), "agents": len(agents), "idle_s": int(idle),
-            "registry": reg, "strict": strict}
+    return {"quiet": not reasons, "reasons": reasons, "harbor": len(harbor), "agents": len(agents),
+            "interactive": len(interactive), "idle_s": int(idle), "registry": reg, "strict": strict}
 
 
 def check_families(dryrun: bool, only: list[str] | None, claude: dict) -> dict:
