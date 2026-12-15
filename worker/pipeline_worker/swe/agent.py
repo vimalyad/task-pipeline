@@ -1,13 +1,13 @@
-"""Adapter: turn ``agents.run_agent`` into the ``agent(prompt) -> text`` callable swe.drafter wants.
+"""Adapter: turn ``agents.run_agent`` into the ``agent(prompt) -> text`` callable swe.study's drafts take.
 
-The drafter takes an injectable ``agent`` so that, with none injected, NO model runs and only the
+swe.study takes an injectable ``agent`` so that, with none injected, NO model runs and only the
 deterministic facts are written. This adapter supplies the real one, mirroring the terminalcraft
 drafter's sandboxed mount pattern (``drafter._agent``): a read-write work dir is mounted at
 /work/out, the agent writes its answer to ``out/DRAFT.md`` there, and we read it back.
 
-What it does NOT do: submit anything. The returned text goes only into the drafter's labelled
-``dev/`` drafts (INSTRUCTION_DRAFT.md / REASONING_DRAFTS.md), never into instruction.md or any
-human-only field -- the swe profile keeps ``ai_drafts = false`` and that stays true.
+What it does NOT do: submit anything. The returned text goes only into labelled study drafts outside
+the task (instruction.draft.md / reasoning.draft.md), never into instruction.md or any human-only
+field -- the swe profile keeps ``ai_drafts = false`` and that stays true.
 """
 from __future__ import annotations
 

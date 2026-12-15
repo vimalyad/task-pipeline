@@ -165,27 +165,3 @@ def grading_id_problems(task_dir: str | Path, python: str | None = None) -> list
         if tid not in seen:
             probs.append(f"pass_to_pass ID is invisible to {label}: {tid}")
     return probs
-
-
-def _main(argv: list[str]) -> int:
-    """Run the grading-ID linter on a task folder. Usable before the swe
-    validator is wired: ``python -m pipeline_worker.swe.checks <task_dir>``."""
-    if len(argv) != 1:
-        print("usage: python -m pipeline_worker.swe.checks <task_dir>", file=sys.stderr)
-        return 2
-    task_dir = Path(argv[0])
-    if not task_dir.is_dir():
-        print(f"not a directory: {task_dir}", file=sys.stderr)
-        return 2
-    problems = grading_id_problems(task_dir)
-    if not problems:
-        print(f"OK: every fail_to_pass / pass_to_pass ID round-trips through the grader ({task_dir})")
-        return 0
-    print(f"{len(problems)} grading-ID problem(s) in {task_dir}:", file=sys.stderr)
-    for p in problems:
-        print(f"  - {p}", file=sys.stderr)
-    return 1
-
-
-if __name__ == "__main__":
-    raise SystemExit(_main(sys.argv[1:]))

@@ -1,5 +1,5 @@
-"""Platform-agnostic contracts: profiles, kinds, connectors and normalised results. Nothing in the running workflow uses
-this package yet."""
+"""Platform-agnostic contracts: profiles, kinds, connectors and normalised results. The swe package (the SweBuild
+activity and `pipeline helix`) reads the helix-swe-multimodal profile and reaches Helix only through call()."""
 from .contracts import ACTION_MODES, Capability, Connector, Kind, Outcome, call, conformance_problems
 from .fake import FakeConnector
 from .helix import HelixConnector

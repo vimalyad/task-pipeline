@@ -82,9 +82,11 @@ test files.
 ## Pre-submit checklist (run before `helix task upload`)
 
 Deterministic — automate these:
-- [ ] `rv oracle` passes (reward 1.0) and starter fails the F2P (gold→all pass, base→F2P fail).
-- [ ] `python -m pipeline_worker.swe_checks <task_dir>` → every F2P/P2P ID round-trips (gate 5).
-- [ ] `rv check` passes metadata / structure / repo / harness / dynamic.
+- [ ] The oracle passes (reward 1.0) and starter fails the F2P (gold→all pass, base→F2P fail):
+      `pipeline helix check <task_dir> --oracle`.
+- [ ] `pipeline helix check <task_dir>` → every F2P/P2P ID round-trips (gate 5).
+- [ ] `rv check` passes metadata / files / structure / repo / harness / dynamic, stage by stage, after the
+      profile's waivers (`pipeline helix check`).
 - [ ] Media: all files ≤25 MiB, total ≤100 MiB, no forbidden chars in names, referenced from
       instruction.md as `/media/...`, real capture (never generated/edited/downloaded).
 - [ ] instruction.md has **no solver-conduct boilerplate** and does not mention hidden tests / the
@@ -101,6 +103,8 @@ Human-only (the pipeline prepares facts; the person writes/decides) — cannot b
 - [ ] Evaluation rollouts read and analysed; `run_eval` is human.
 
 ## How this becomes a pipeline stage
+
+Done: the build's `qc` stage and `pipeline helix check` run this (see `docs/helix-swe.md`). The original plan:
 
 The Helix web gates are the **`rv check` swemultimodal realm** (deterministic + judge stages) plus
 **`rv probe`** — already named in the profile's `[checks]`. The plan: a **`pre_submit_qc` stage**
