@@ -104,6 +104,17 @@ class FakeConnector:
         self.disputes.append((task_ref, check, reason))
         return {"task_ref": task_ref, "check": check, "disputed": True}
 
+    def references(self, task_ref: str, dest: Path) -> Path:
+        self._record("references", task_ref, str(dest))
+        d = Path(dest) / f"{task_ref}-references"
+        d.mkdir(parents=True, exist_ok=False)
+        (d / "README.md").write_text("fake idea brief\n")
+        return d
+
+    def status(self, task_ref=None) -> dict:
+        self._record("status", str(task_ref or ""))
+        return {"task_ref": str(task_ref or ""), "local_changes": 0, "uploaded": task_ref in self.uploads}
+
     def message_agent(self, task_ref: str, text: str) -> dict:
         self._record("message_agent", task_ref, text)
         self.messages.append((task_ref, text))

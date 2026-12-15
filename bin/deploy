@@ -296,14 +296,6 @@ built() {
 
 build_step() { hook "${DEPLOY_BUILD:-}" build_default "$1" && built "$1"; }
 
-# The tree of a release is read-only (not .git, the data mount point or the marker), so the idle release stays intact.
-protect_slot() {
-  local slot=$1
-  find "$slot" -mindepth 1 -maxdepth 1 ! -name .git ! -name data ! -name '.release*' ! -type l \
-    -exec chmod -R a-w {} + || return 1
-  git -C "$slot" update-index -q --refresh >/dev/null 2>&1 || true
-}
-
 # --------------------------------------------------------------------------------------------------------- switching
 stop_apps() {
   sctl stop "${TIMERS[@]}" "${TIMER_RUNS[@]}" && sctl stop "${APPS[@]}"
@@ -351,7 +343,7 @@ go_live() {
   step "health check ($to)"
   hook "${DEPLOY_HEALTH:-}" health_default || back_out "$@" health
   write_release "$ROOT/$to" "$sha" "$pr" "$action" || warn "could not write $ROOT/$to/.release"
-  protect_slot "$ROOT/$to" || warn "could not make $ROOT/$to read-only"
+  git -C "$ROOT/$to" update-index -q --refresh >/dev/null 2>&1 || true
   history_add "$action" "$from" "$to" "$sha" "$pr" ok
   say ""
   say "$to is live: $(short "$sha") (pull request #$pr). $from keeps the previous release: bin/deploy rollback"
@@ -763,7 +755,7 @@ cmd_init() {
   hook "${DEPLOY_HEALTH:-}" health_default || init_revert "health check"
 
   write_release "$ROOT/blue" "$sha" "$PR" init || warn "could not write $ROOT/blue/.release"
-  protect_slot "$ROOT/blue" || warn "could not make $ROOT/blue read-only"
+  git -C "$ROOT/blue" update-index -q --refresh >/dev/null 2>&1 || true
   history_add init "" blue "$sha" "$PR" ok
   say ""
   say "switch-over done: blue ($(short "$sha"), pull request #$PR) is live at $LIVE (read-only), data at $DATA."

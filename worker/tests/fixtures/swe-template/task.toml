@@ -1,0 +1,22 @@
+schema_version = "1.1"
+
+[task]
+name = "demo/__ID__"
+description = ""
+keywords = []
+authors = []
+
+[metadata]
+instance_id = "__ID__"
+task_id = ""
+base_commit = ""
+repo_language = "python"
+category = ""
+subcategory = ""
+
+[agent]
+timeout_sec = 7200.0
+
+[environment]
+cpus = 1
+memory_mb = 12288

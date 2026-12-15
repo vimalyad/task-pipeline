@@ -14,6 +14,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
@@ -163,15 +164,41 @@ def _plain_template(vdir: Path) -> None:
     ins.write_text(PLACEHOLDER)
 
 
+def _copy_work_file(src, dst):
+    dst = Path(dst)
+    if dst.is_symlink() or (dst.exists() and not dst.stat().st_mode & stat.S_IWUSR):
+        dst.unlink()
+    shutil.copyfile(src, dst)
+    # Keep scripts executable while giving the working copy its own write permissions.
+    execute = Path(src).stat().st_mode & 0o111
+    dst.chmod((stat.S_IMODE(dst.stat().st_mode) & ~0o111) | execute | stat.S_IWUSR)
+    return dst
+
+
+def _copy_template(vdir: Path) -> None:
+    for p in PIPELINE_TEMPLATE.iterdir():
+        if p.name in (".git", ".gitignore", "__pycache__"):
+            continue
+        dst = vdir / p.name
+        if p.is_dir():
+            shutil.copytree(p, dst, symlinks=True, ignore=shutil.ignore_patterns("__pycache__"),
+                            copy_function=_copy_work_file)
+            # copytree applies directory modes independently of copy_function.
+            for root, _, _ in os.walk(dst):
+                os.chmod(root, os.stat(root).st_mode | stat.S_IWUSR)
+        else:
+            _copy_work_file(p, dst)
+
+
 def prepare_dev(fid: str, vdir: Path, spec: Path | None = None, prev_instruction: Path | None = None, jobs=()) -> dict:
     """Working material for the next session, inside the folder's dev/ (never shipped, not in git): the guide, the
     specification, the author's previous instruction and, for a revision, the earlier solution attempts (the program that
     was submitted and the verifier's assessment of it, nothing else)."""
     dev = vdir / "dev"
     dev.mkdir(exist_ok=True)
-    shutil.copy2(GUIDE, dev / "AUTHORING_GUIDE.md")
+    _copy_work_file(GUIDE, dev / "AUTHORING_GUIDE.md")
     if spec and Path(spec).is_file():
-        shutil.copy2(spec, dev / "SPEC.md")
+        _copy_work_file(spec, dev / "SPEC.md")
     if prev_instruction and Path(prev_instruction).is_file():
         dst = dev / "previous-instruction.md"
         if dst.exists():
@@ -227,14 +254,10 @@ def scaffold(fid: str, vdir: Path) -> dict:
     for p in list(vdir.iterdir()):
         if p.name not in (".git", ".gitignore"):
             shutil.rmtree(p) if p.is_dir() else p.unlink()
-    for p in PIPELINE_TEMPLATE.iterdir():
-        if p.name in (".git", ".gitignore", "__pycache__"):
-            continue
-        dst = vdir / p.name
-        shutil.copytree(p, dst, symlinks=True, ignore=shutil.ignore_patterns("__pycache__")) if p.is_dir() else shutil.copy2(p, dst)
+    _copy_template(vdir)
     _plain_template(vdir)
     (vdir / "dev").mkdir(exist_ok=True)
-    shutil.copy2(GUIDE, vdir / "dev" / "AUTHORING_GUIDE.md")
+    _copy_work_file(GUIDE, vdir / "dev" / "AUTHORING_GUIDE.md")
     # dev/ is builder tooling that never ships: it stays out of the task's git history
     _run(["git", "add", "-A", "--", ".", ":(exclude)dev"], vdir, git_env)
     _run(["git", "commit", "-q", "-m", "Verifier runner and placeholders added (no task content yet)"], vdir, git_env)

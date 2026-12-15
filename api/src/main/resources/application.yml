@@ -35,6 +35,8 @@ spring:
 pipeline:
   data-dir: /home/coder/pipeline/data
   config-dir: /home/coder/pipeline/config
+  profiles-dir: /home/coder/pipeline/profiles
+  default-profile: realm-terminalcraft
   temporal-target: 127.0.0.1:7233
   dashboard-user: ${DASHBOARD_USER:task-gen}
   dashboard-password: ${DASHBOARD_PASSWORD}

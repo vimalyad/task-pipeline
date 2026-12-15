@@ -29,10 +29,9 @@ resolve to `/home/coder/pipeline-deploy/<colour>/...` and fail those checks. A b
 **The slots' own paths stay valid.** Each slot is built where it lives. The venvs, the MCP server's editable install
 and the scripts' shebangs point into `/home/coder/pipeline-deploy/<colour>`, and those folders never move.
 
-**What stays writable.** Once a slot has gone live, its tree is made read-only (`chmod a-w`). Three things are left
-writable: `.git`, so the slot can fetch; `data/`, the empty mount point; and `.release`. The mount itself is read-only
-too (`ro,nosuid,nodev`). The idle release therefore can't be edited by accident, and `bin/deploy status` reports any
-drift in the live tree.
+**What stays writable.** The live bind mount enforces read-only access to the release (`ro,nosuid,nodev`).
+Its separate `data/` mount stays writable. Deploy keeps the slot's file modes when it goes live and restores owner
+write access when preparing an older slot. `bin/deploy status` reports drift in the live tree.
 
 **Release marker.** `.release` in a slot holds `commit`, `pr`, `deployed_at`, `deployed_by` and `via` (`init`,
 `deploy` or `rollback`). It is written only after a switch has passed the health check, and removed as soon as a new
@@ -117,7 +116,7 @@ All commands print each step as they run it. Everything except `status` holds th
 | 7. switch | Stops the three timers and any run they started, then the API, worker, drafter and MCP. Runs `pipeline-live switch <idle>`, restarts the proxy, (re)starts the four app services and starts the timers. Kafka, Temporal, Postgres, the tunnel and ngrok keep running. | switch back |
 | 8. health | Ports 8080, 8090 and 8081 answer HTTP (any status) within 180 s. Worker and drafter are active, with the same PID and restart count over a 30 s window. `sudo pipeline-sbx selftest` exits 0. | switch back |
 | 9. switch back | Same switch to the previous colour, then the health check again. The failure is recorded and the exit code is non-zero. | report |
-| 10. done | Writes the new slot's `.release`, makes its tree read-only, appends `ok` to the history | |
+| 10. done | Writes the new slot's `.release` and appends `ok` to the history | |
 
 Steps 1 to 6 never stop a service. From step 7 on, hang-ups, Ctrl-C and `TERM` are ignored, so a dropped SSH session
 can't leave the host half-switched. Even so, run long deploys inside `tmux`.
@@ -170,7 +169,7 @@ A failure here removes `/home/coder/pipeline-deploy` and leaves everything else 
    `<file>.bak-<UTC stamp>`. Then `daemon-reload` and `enable pipeline-live.service`.
 6. `pipeline-live switch blue`.
 7. Start `pipeline-live.service`, Kafka and Temporal, then the app services, the proxy and the timers.
-8. Run the health check, write blue's `.release` and make its tree read-only.
+8. Run the health check and write blue's `.release`.
 
 **Automatic revert**
 
@@ -374,6 +373,35 @@ These already write under `data/` and keep working through the read-write data m
 (`data/watchdog/`), and the worker, drafter, lessons and health code (`config.DATA`). The API writes under
 `pipeline.data-dir`, and the API and worker also spawn helpers that write to `data/logs`. Configuration (`config/`) is
 only read at runtime. The settings edited in the dashboard live in the database.
+
+## Database migrations
+
+Flyway runs when the API starts, so a deploy applies a release's new migrations in step 7, when the new API comes
+up. Nothing undoes them afterwards: not the automatic switch-back, and not `bin/deploy rollback`. The older API then
+finds a schema newer than its own migrations, logs `Schema "public" has a version (N) that is newer than the latest
+available migration (M)`, and runs normally, because Flyway ignores applied migrations it doesn't know. This only
+works because every migration is additive (`CONTRIBUTING.md`, "Database migrations").
+
+| Migration | What it changes | After a rollback |
+|---|---|---|
+| `V10__family_profile` | Adds `families.profile_id` and `families.profile_sha256`, both nullable. Existing families stay NULL, meaning not pinned. | The older release never reads them. |
+| `V11__submission_platform` | Adds `micro1_submissions.platform` (`not null default 'realm'`) and `external_id`, and copies `realm_task_id` into `external_id`. | The older release's insert gets `platform = 'realm'` from the default and leaves `external_id` NULL. The newer API reads `coalesce(external_id, realm_task_id)`, so it shows the same id after rolling forward again. |
+
+Never drop these columns or delete their rows from `flyway_schema_history` as part of a rollback. Keep the migration
+files in every later release: Flyway refuses to start when an applied migration's file is missing.
+
+### Checks after deploying V10 and V11 (Realm profiles)
+
+- The API log (`journalctl -u pipeline-api`) shows `Successfully applied 2 migrations to schema "public", now at
+  version v11`.
+- Existing families stay unpinned: `select count(*) from families where profile_id is not null` is 0 until a new
+  family starts. Existing submissions have `platform = 'realm'` and `external_id = realm_task_id`.
+- A new family gets a `family.profile` event with its `profile_id` and a 64-character `profile_sha256`, and a copy of
+  that profile appears in `/home/coder/pipeline-data/store/profiles/<sha256>/`.
+- Each `tier.decided` gets a `tier.shadow` event:
+  `select payload->>'match', count(*) from events where type = 'tier.shadow' group by 1`. Watch for the
+  `profile.pin_failed`, `tier.shadow_error` and `tier.shadow_mismatch` notifications. The workflow's tier still
+  decides; a mismatch is a reason to look into the profile, not to release a hold.
 
 ## Tests
 

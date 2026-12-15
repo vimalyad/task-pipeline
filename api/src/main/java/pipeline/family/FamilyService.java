@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 import pipeline.TemporalConfig;
 import pipeline.events.EventBus;
+import pipeline.profile.ProfileService;
 import pipeline.settings.StageConfigService;
 import pipeline.workflow.TaskFamilyWorkflow;
 
@@ -30,6 +31,7 @@ public class FamilyService {
     private final EventBus bus;
     private final WorkflowClient temporal;
     private final StageConfigService stages;
+    private final ProfileService profiles;
     private final Path dataDir;
     private final Path configDir;
 
@@ -37,7 +39,7 @@ public class FamilyService {
 
     private final com.fasterxml.jackson.databind.ObjectMapper om;
 
-    public FamilyService(JdbcTemplate jdbc, EventBus bus, WorkflowClient temporal, StageConfigService stages,
+    public FamilyService(JdbcTemplate jdbc, EventBus bus, WorkflowClient temporal, StageConfigService stages, ProfileService profiles,
                          com.fasterxml.jackson.databind.ObjectMapper om,
                          @Value("${pipeline.data-dir}") String dataDir, @Value("${pipeline.config-dir}") String configDir) {
         this.om = om;
@@ -45,6 +47,7 @@ public class FamilyService {
         this.bus = bus;
         this.temporal = temporal;
         this.stages = stages;
+        this.profiles = profiles;
         this.dataDir = Path.of(dataDir);
         this.configDir = Path.of(configDir);
     }
@@ -106,7 +109,29 @@ public class FamilyService {
             log.warn("family {}: workflow already started (retried create); publishing family.created again (idempotent)", id);
         }
         bus.publish("family.created", id, null, input);
+        pinProfile(id);
         return new Created(id, paused);
+    }
+
+    /** Records the profile (and its content hash) a new family starts with. Never fails the create: a family that could
+     *  not be pinned keeps NULL and is treated like the families from before profiles. */
+    private void pinProfile(String id) {
+        Map<String, Object> p = new LinkedHashMap<>();
+        try {
+            ProfileService.Loaded pin = profiles.pin(profiles.defaultProfile());
+            p.put("profile_id", pin.id());
+            p.put("profile_sha256", pin.sha256());
+        } catch (Exception e) {
+            log.warn("family {}: profile {} not pinned: {}", id, profiles.defaultProfile(), e.toString());
+            p.put("profile_id", null);
+            p.put("requested", profiles.defaultProfile());
+            p.put("error", e.toString());
+        }
+        try {
+            bus.publish("family.profile", id, null, p);
+        } catch (Exception e) {
+            log.warn("family {}: family.profile not published: {}", id, e.toString());
+        }
     }
 
     /**

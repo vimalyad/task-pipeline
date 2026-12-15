@@ -1,0 +1,3842 @@
+{
+ "ladders": [
+  {},
+  {
+   "luna": {
+    "passes": 0
+   },
+   "haiku": {
+    "passes": 0
+   }
+  },
+  {
+   "luna": {
+    "passes": 3,
+    "attempts": 4
+   },
+   "haiku": {
+    "passes": 2,
+    "blocked": 1
+   },
+   "sol": {
+    "passes": 5
+   },
+   "opus": {
+    "passes": 1
+   }
+  },
+  {
+   "luna": {
+    "passes": 4
+   },
+   "haiku": {
+    "passes": 4,
+    "blocked": 2
+   },
+   "sol": {
+    "passes": 8
+   },
+   "opus": {
+    "passes": 4,
+    "blocked": 3
+   }
+  },
+  {
+   "luna": {
+    "passes": "3"
+   },
+   "haiku": {
+    "passes": "3.9"
+   },
+   "sol": {
+    "passes": " 4 "
+   },
+   "opus": {
+    "passes": "x"
+   }
+  },
+  {
+   "luna": {
+    "passes": 2.7
+   },
+   "haiku": {
+    "passes": -2.7
+   },
+   "sol": {
+    "passes": true
+   },
+   "opus": {
+    "passes": null
+   }
+  },
+  {
+   "luna": {
+    "passes": 1
+   },
+   "haiku": {},
+   "sol": 5,
+   "opus": [
+    1
+   ]
+  },
+  {
+   "luna": {
+    "passes": 0,
+    "fails": 4,
+    "unscored": 1,
+    "cancelled": 2,
+    "errors_replaced": 3,
+    "errors": 4
+   },
+   "haiku": {
+    "passes": 1
+   },
+   "sol": {
+    "passes": 0,
+    "fails": 8
+   }
+  },
+  {
+   "haiku": {
+    "passes": 1,
+    "blocked": 0
+   },
+   "opus": {
+    "passes": 2
+   }
+  },
+  {
+   "luna": {
+    "passes": 1
+   },
+   "haiku": {
+    "passes": 1
+   },
+   "sol": {
+    "passes": 4
+   },
+   "tier": "HARD",
+   "jobs": [
+    "x"
+   ]
+  },
+  {
+   "frontier": {
+    "passes": 1,
+    "attempts": 4
+   },
+   "no_media": {
+    "passes": 0
+   },
+   "cheap": {
+    "passes": 3
+   }
+  },
+  {
+   "luna": {
+    "passes": false
+   },
+   "haiku": {
+    "passes": "1e1"
+   },
+   "sol": {
+    "passes": "-3"
+   },
+   "opus": {
+    "passes": 0
+   }
+  },
+  {
+   "luna": {
+    "passes": 3
+   },
+   "haiku": {
+    "passes": 3
+   },
+   "sol": {
+    "passes": 6
+   },
+   "opus": {
+    "passes": 3,
+    "blocked": 1
+   }
+  },
+  {
+   "luna": {
+    "passes": 0
+   },
+   "haiku": {
+    "passes": 0
+   },
+   "sol": {
+    "passes": 0
+   },
+   "opus": {
+    "passes": 0
+   }
+  },
+  {
+   "luna": {
+    "passes": 1
+   },
+   "haiku": {
+    "passes": 0
+   },
+   "sol": {
+    "passes": 2
+   },
+   "opus": {
+    "passes": 2
+   }
+  },
+  {
+   "luna": {
+    "passes": 2
+   },
+   "haiku": {
+    "passes": 3
+   },
+   "sol": {
+    "passes": 7
+   }
+  }
+ ],
+ "exprs": [
+  {
+   "expr": "true",
+   "stages": [],
+   "results": [
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    }
+   ]
+  },
+  {
+   "expr": "false",
+   "stages": [],
+   "results": [
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    }
+   ]
+  },
+  {
+   "expr": "True",
+   "stages": [],
+   "results": [
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    }
+   ]
+  },
+  {
+   "expr": "False",
+   "stages": [],
+   "results": [
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    }
+   ]
+  },
+  {
+   "expr": "0",
+   "stages": [],
+   "results": [
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    }
+   ]
+  },
+  {
+   "expr": "7",
+   "stages": [],
+   "results": [
+    {
+     "value": 7
+    },
+    {
+     "value": 7
+    },
+    {
+     "value": 7
+    },
+    {
+     "value": 7
+    },
+    {
+     "value": 7
+    },
+    {
+     "value": 7
+    },
+    {
+     "value": 7
+    },
+    {
+     "value": 7
+    },
+    {
+     "value": 7
+    },
+    {
+     "value": 7
+    },
+    {
+     "value": 7
+    },
+    {
+     "value": 7
+    },
+    {
+     "value": 7
+    },
+    {
+     "value": 7
+    },
+    {
+     "value": 7
+    },
+    {
+     "value": 7
+    }
+   ]
+  },
+  {
+   "expr": "00",
+   "stages": [],
+   "results": [
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    }
+   ]
+  },
+  {
+   "expr": "1_000 > 999",
+   "stages": [],
+   "results": [
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    }
+   ]
+  },
+  {
+   "expr": "luna.passes",
+   "stages": [
+    "luna"
+   ],
+   "results": [
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 3
+    },
+    {
+     "value": 4
+    },
+    {
+     "value": 3
+    },
+    {
+     "value": 2
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 1
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 3
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 2
+    }
+   ]
+  },
+  {
+   "expr": "luna.passes + haiku.passes",
+   "stages": [
+    "haiku",
+    "luna"
+   ],
+   "results": [
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 5
+    },
+    {
+     "value": 8
+    },
+    {
+     "value": 6
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 2
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 10
+    },
+    {
+     "value": 6
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 5
+    }
+   ]
+  },
+  {
+   "expr": "luna.passes - haiku.passes - 1",
+   "stages": [
+    "haiku",
+    "luna"
+   ],
+   "results": [
+    {
+     "missing": "luna"
+    },
+    {
+     "value": -1
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": -1
+    },
+    {
+     "value": -1
+    },
+    {
+     "value": 3
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": -2
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": -1
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": -11
+    },
+    {
+     "value": -1
+    },
+    {
+     "value": -1
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": -2
+    }
+   ]
+  },
+  {
+   "expr": "-luna.passes",
+   "stages": [
+    "luna"
+   ],
+   "results": [
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": -3
+    },
+    {
+     "value": -4
+    },
+    {
+     "value": -3
+    },
+    {
+     "value": -2
+    },
+    {
+     "value": -1
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": -1
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": -3
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": -1
+    },
+    {
+     "value": -2
+    }
+   ]
+  },
+  {
+   "expr": "- -luna.passes",
+   "stages": [
+    "luna"
+   ],
+   "results": [
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 3
+    },
+    {
+     "value": 4
+    },
+    {
+     "value": 3
+    },
+    {
+     "value": 2
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 1
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 3
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 2
+    }
+   ]
+  },
+  {
+   "expr": "-(luna.passes - 3)",
+   "stages": [
+    "luna"
+   ],
+   "results": [
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 3
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": -1
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 2
+    },
+    {
+     "value": 3
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 2
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 3
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 3
+    },
+    {
+     "value": 2
+    },
+    {
+     "value": 1
+    }
+   ]
+  },
+  {
+   "expr": "luna . passes",
+   "stages": [
+    "luna"
+   ],
+   "results": [
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 3
+    },
+    {
+     "value": 4
+    },
+    {
+     "value": 3
+    },
+    {
+     "value": 2
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 1
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 3
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 2
+    }
+   ]
+  },
+  {
+   "expr": "(((sol.passes)))",
+   "stages": [
+    "sol"
+   ],
+   "results": [
+    {
+     "missing": "sol"
+    },
+    {
+     "missing": "sol"
+    },
+    {
+     "value": 5
+    },
+    {
+     "value": 8
+    },
+    {
+     "value": 4
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "sol"
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "sol"
+    },
+    {
+     "value": 4
+    },
+    {
+     "missing": "sol"
+    },
+    {
+     "value": -3
+    },
+    {
+     "value": 6
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 2
+    },
+    {
+     "value": 7
+    }
+   ]
+  },
+  {
+   "expr": "true + true",
+   "stages": [],
+   "results": [
+    {
+     "value": 2
+    },
+    {
+     "value": 2
+    },
+    {
+     "value": 2
+    },
+    {
+     "value": 2
+    },
+    {
+     "value": 2
+    },
+    {
+     "value": 2
+    },
+    {
+     "value": 2
+    },
+    {
+     "value": 2
+    },
+    {
+     "value": 2
+    },
+    {
+     "value": 2
+    },
+    {
+     "value": 2
+    },
+    {
+     "value": 2
+    },
+    {
+     "value": 2
+    },
+    {
+     "value": 2
+    },
+    {
+     "value": 2
+    },
+    {
+     "value": 2
+    }
+   ]
+  },
+  {
+   "expr": "True - 3",
+   "stages": [],
+   "results": [
+    {
+     "value": -2
+    },
+    {
+     "value": -2
+    },
+    {
+     "value": -2
+    },
+    {
+     "value": -2
+    },
+    {
+     "value": -2
+    },
+    {
+     "value": -2
+    },
+    {
+     "value": -2
+    },
+    {
+     "value": -2
+    },
+    {
+     "value": -2
+    },
+    {
+     "value": -2
+    },
+    {
+     "value": -2
+    },
+    {
+     "value": -2
+    },
+    {
+     "value": -2
+    },
+    {
+     "value": -2
+    },
+    {
+     "value": -2
+    },
+    {
+     "value": -2
+    }
+   ]
+  },
+  {
+   "expr": "luna.passes <= 3",
+   "stages": [
+    "luna"
+   ],
+   "results": [
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 1
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    }
+   ]
+  },
+  {
+   "expr": "luna.passes < haiku.passes < sol.passes",
+   "stages": [
+    "haiku",
+    "luna",
+    "sol"
+   ],
+   "results": [
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    }
+   ]
+  },
+  {
+   "expr": "0 <= luna.passes <= 3 < sol.passes",
+   "stages": [
+    "luna",
+    "sol"
+   ],
+   "results": [
+    {
+     "missing": "luna"
+    },
+    {
+     "missing": "sol"
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "sol"
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 1
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    }
+   ]
+  },
+  {
+   "expr": "luna.passes == haiku.passes != sol.passes",
+   "stages": [
+    "haiku",
+    "luna",
+    "sol"
+   ],
+   "results": [
+    {
+     "missing": "luna"
+    },
+    {
+     "missing": "sol"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 1
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    }
+   ]
+  },
+  {
+   "expr": "luna.passes < 2 == true",
+   "stages": [
+    "luna"
+   ],
+   "results": [
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    }
+   ]
+  },
+  {
+   "expr": "1 < 2 < 3",
+   "stages": [],
+   "results": [
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    }
+   ]
+  },
+  {
+   "expr": "3 > 2 > 1 == 1",
+   "stages": [],
+   "results": [
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    }
+   ]
+  },
+  {
+   "expr": "2 == 2 == 2",
+   "stages": [],
+   "results": [
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    }
+   ]
+  },
+  {
+   "expr": "1 != 1 < gone.passes",
+   "stages": [
+    "gone"
+   ],
+   "results": [
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    }
+   ]
+  },
+  {
+   "expr": "1 == 1 < gone.passes",
+   "stages": [
+    "gone"
+   ],
+   "results": [
+    {
+     "missing": "gone"
+    },
+    {
+     "missing": "gone"
+    },
+    {
+     "missing": "gone"
+    },
+    {
+     "missing": "gone"
+    },
+    {
+     "missing": "gone"
+    },
+    {
+     "missing": "gone"
+    },
+    {
+     "missing": "gone"
+    },
+    {
+     "missing": "gone"
+    },
+    {
+     "missing": "gone"
+    },
+    {
+     "missing": "gone"
+    },
+    {
+     "missing": "gone"
+    },
+    {
+     "missing": "gone"
+    },
+    {
+     "missing": "gone"
+    },
+    {
+     "missing": "gone"
+    },
+    {
+     "missing": "gone"
+    },
+    {
+     "missing": "gone"
+    }
+   ]
+  },
+  {
+   "expr": "luna.passes > 3 and sol.passes > 0",
+   "stages": [
+    "luna",
+    "sol"
+   ],
+   "results": [
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    }
+   ]
+  },
+  {
+   "expr": "luna.passes and sol.passes",
+   "stages": [
+    "luna",
+    "sol"
+   ],
+   "results": [
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 5
+    },
+    {
+     "value": 8
+    },
+    {
+     "value": 4
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "sol"
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 4
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 6
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 2
+    },
+    {
+     "value": 7
+    }
+   ]
+  },
+  {
+   "expr": "luna.passes or sol.passes",
+   "stages": [
+    "luna",
+    "sol"
+   ],
+   "results": [
+    {
+     "missing": "luna"
+    },
+    {
+     "missing": "sol"
+    },
+    {
+     "value": 3
+    },
+    {
+     "value": 4
+    },
+    {
+     "value": 3
+    },
+    {
+     "value": 2
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 1
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": -3
+    },
+    {
+     "value": 3
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 2
+    }
+   ]
+  },
+  {
+   "expr": "luna.passes or haiku.passes or opus.passes",
+   "stages": [
+    "haiku",
+    "luna",
+    "opus"
+   ],
+   "results": [
+    {
+     "missing": "luna"
+    },
+    {
+     "missing": "opus"
+    },
+    {
+     "value": 3
+    },
+    {
+     "value": 4
+    },
+    {
+     "value": 3
+    },
+    {
+     "value": 2
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 1
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 10
+    },
+    {
+     "value": 3
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 2
+    }
+   ]
+  },
+  {
+   "expr": "not luna.passes",
+   "stages": [
+    "luna"
+   ],
+   "results": [
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    }
+   ]
+  },
+  {
+   "expr": "not not haiku.blocked",
+   "stages": [
+    "haiku"
+   ],
+   "results": [
+    {
+     "missing": "haiku"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "haiku"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    }
+   ]
+  },
+  {
+   "expr": "not luna.passes == 0",
+   "stages": [
+    "luna"
+   ],
+   "results": [
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 1
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    }
+   ]
+  },
+  {
+   "expr": "(not luna.passes) + 1",
+   "stages": [
+    "luna"
+   ],
+   "results": [
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 2
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 2
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 1
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 2
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 2
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    }
+   ]
+  },
+  {
+   "expr": "luna.passes and not sol.passes",
+   "stages": [
+    "luna",
+    "sol"
+   ],
+   "results": [
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    },
+    {
+     "missing": "sol"
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    }
+   ]
+  },
+  {
+   "expr": "true and opus.passes > 2",
+   "stages": [
+    "opus"
+   ],
+   "results": [
+    {
+     "missing": "opus"
+    },
+    {
+     "missing": "opus"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "opus"
+    },
+    {
+     "missing": "opus"
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "opus"
+    },
+    {
+     "missing": "opus"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "opus"
+    }
+   ]
+  },
+  {
+   "expr": "false and opus.passes > 2",
+   "stages": [
+    "opus"
+   ],
+   "results": [
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    }
+   ]
+  },
+  {
+   "expr": "false or opus.passes",
+   "stages": [
+    "opus"
+   ],
+   "results": [
+    {
+     "missing": "opus"
+    },
+    {
+     "missing": "opus"
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 4
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "opus"
+    },
+    {
+     "missing": "opus"
+    },
+    {
+     "value": 2
+    },
+    {
+     "missing": "opus"
+    },
+    {
+     "missing": "opus"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 3
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 2
+    },
+    {
+     "missing": "opus"
+    }
+   ]
+  },
+  {
+   "expr": "true or opus.passes",
+   "stages": [
+    "opus"
+   ],
+   "results": [
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    }
+   ]
+  },
+  {
+   "expr": "gone.passes or true",
+   "stages": [
+    "gone"
+   ],
+   "results": [
+    {
+     "missing": "gone"
+    },
+    {
+     "missing": "gone"
+    },
+    {
+     "missing": "gone"
+    },
+    {
+     "missing": "gone"
+    },
+    {
+     "missing": "gone"
+    },
+    {
+     "missing": "gone"
+    },
+    {
+     "missing": "gone"
+    },
+    {
+     "missing": "gone"
+    },
+    {
+     "missing": "gone"
+    },
+    {
+     "missing": "gone"
+    },
+    {
+     "missing": "gone"
+    },
+    {
+     "missing": "gone"
+    },
+    {
+     "missing": "gone"
+    },
+    {
+     "missing": "gone"
+    },
+    {
+     "missing": "gone"
+    },
+    {
+     "missing": "gone"
+    }
+   ]
+  },
+  {
+   "expr": "true or gone.passes",
+   "stages": [
+    "gone"
+   ],
+   "results": [
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    }
+   ]
+  },
+  {
+   "expr": "false and gone.passes",
+   "stages": [
+    "gone"
+   ],
+   "results": [
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    }
+   ]
+  },
+  {
+   "expr": "luna.passes > 9 and opus.passes",
+   "stages": [
+    "luna",
+    "opus"
+   ],
+   "results": [
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    }
+   ]
+  },
+  {
+   "expr": "luna.passes >= 0 or opus.passes",
+   "stages": [
+    "luna",
+    "opus"
+   ],
+   "results": [
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 1
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    }
+   ]
+  },
+  {
+   "expr": "luna.passes and haiku.passes or sol.passes",
+   "stages": [
+    "haiku",
+    "luna",
+    "sol"
+   ],
+   "results": [
+    {
+     "missing": "luna"
+    },
+    {
+     "missing": "sol"
+    },
+    {
+     "value": 2
+    },
+    {
+     "value": 4
+    },
+    {
+     "value": 3
+    },
+    {
+     "value": -2
+    },
+    {
+     "missing": "sol"
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 1
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": -3
+    },
+    {
+     "value": 3
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 2
+    },
+    {
+     "value": 3
+    }
+   ]
+  },
+  {
+   "expr": "luna.passes or haiku.passes and sol.passes",
+   "stages": [
+    "haiku",
+    "luna",
+    "sol"
+   ],
+   "results": [
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 3
+    },
+    {
+     "value": 4
+    },
+    {
+     "value": 3
+    },
+    {
+     "value": 2
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 1
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": -3
+    },
+    {
+     "value": 3
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 2
+    }
+   ]
+  },
+  {
+   "expr": "not luna.passes or not haiku.passes",
+   "stages": [
+    "haiku",
+    "luna"
+   ],
+   "results": [
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 0
+    }
+   ]
+  },
+  {
+   "expr": "luna.passes + haiku.passes + sol.passes + opus.passes == 0",
+   "stages": [
+    "haiku",
+    "luna",
+    "opus",
+    "sol"
+   ],
+   "results": [
+    {
+     "missing": "luna"
+    },
+    {
+     "missing": "sol"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    },
+    {
+     "missing": "sol"
+    },
+    {
+     "missing": "opus"
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "missing": "opus"
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "opus"
+    }
+   ]
+  },
+  {
+   "expr": "haiku.blocked >= 2",
+   "stages": [
+    "haiku"
+   ],
+   "results": [
+    {
+     "missing": "haiku"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "haiku"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    }
+   ]
+  },
+  {
+   "expr": "sol.fails - sol.passes > luna.attempts",
+   "stages": [
+    "luna",
+    "sol"
+   ],
+   "results": [
+    {
+     "missing": "sol"
+    },
+    {
+     "missing": "sol"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "sol"
+    },
+    {
+     "value": 1
+    },
+    {
+     "missing": "sol"
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "sol"
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    }
+   ]
+  },
+  {
+   "expr": "luna.unscored + luna.cancelled + luna.errors_replaced + luna.errors",
+   "stages": [
+    "luna"
+   ],
+   "results": [
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 10
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    }
+   ]
+  },
+  {
+   "expr": "frontier.passes >= 1 and frontier.passes <= 2 and no_media.passes == 0",
+   "stages": [
+    "frontier",
+    "no_media"
+   ],
+   "results": [
+    {
+     "missing": "frontier"
+    },
+    {
+     "missing": "frontier"
+    },
+    {
+     "missing": "frontier"
+    },
+    {
+     "missing": "frontier"
+    },
+    {
+     "missing": "frontier"
+    },
+    {
+     "missing": "frontier"
+    },
+    {
+     "missing": "frontier"
+    },
+    {
+     "missing": "frontier"
+    },
+    {
+     "missing": "frontier"
+    },
+    {
+     "missing": "frontier"
+    },
+    {
+     "value": 1
+    },
+    {
+     "missing": "frontier"
+    },
+    {
+     "missing": "frontier"
+    },
+    {
+     "missing": "frontier"
+    },
+    {
+     "missing": "frontier"
+    },
+    {
+     "missing": "frontier"
+    }
+   ]
+  },
+  {
+   "expr": "not (luna.passes <= 3 and haiku.passes <= 3 and luna.passes + haiku.passes <= 5)",
+   "stages": [
+    "haiku",
+    "luna"
+   ],
+   "results": [
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    }
+   ]
+  },
+  {
+   "expr": "sol.passes > 6",
+   "stages": [
+    "sol"
+   ],
+   "results": [
+    {
+     "missing": "sol"
+    },
+    {
+     "missing": "sol"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "sol"
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "sol"
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "sol"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    }
+   ]
+  },
+  {
+   "expr": "sol.passes > 4 and luna.passes + haiku.passes + sol.passes == 0",
+   "stages": [
+    "haiku",
+    "luna",
+    "sol"
+   ],
+   "results": [
+    {
+     "missing": "sol"
+    },
+    {
+     "missing": "sol"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "sol"
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "sol"
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "sol"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    }
+   ]
+  },
+  {
+   "expr": "sol.passes > 4",
+   "stages": [
+    "sol"
+   ],
+   "results": [
+    {
+     "missing": "sol"
+    },
+    {
+     "missing": "sol"
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "sol"
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "sol"
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "sol"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    }
+   ]
+  },
+  {
+   "expr": "opus.blocked >= 2",
+   "stages": [
+    "opus"
+   ],
+   "results": [
+    {
+     "missing": "opus"
+    },
+    {
+     "missing": "opus"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "opus"
+    },
+    {
+     "missing": "opus"
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "opus"
+    },
+    {
+     "missing": "opus"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "missing": "opus"
+    }
+   ]
+  },
+  {
+   "expr": "opus.passes <= 2",
+   "stages": [
+    "opus"
+   ],
+   "results": [
+    {
+     "missing": "opus"
+    },
+    {
+     "missing": "opus"
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "missing": "opus"
+    },
+    {
+     "missing": "opus"
+    },
+    {
+     "value": 1
+    },
+    {
+     "missing": "opus"
+    },
+    {
+     "missing": "opus"
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "missing": "opus"
+    }
+   ]
+  },
+  {
+   "expr": "haiku.blocked < 2 and luna.passes <= 3 and haiku.passes <= 3 and luna.passes + haiku.passes <= 5",
+   "stages": [
+    "haiku",
+    "luna"
+   ],
+   "results": [
+    {
+     "missing": "haiku"
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "missing": "luna"
+    },
+    {
+     "value": 1
+    },
+    {
+     "missing": "haiku"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    }
+   ]
+  },
+  {
+   "expr": "sol.passes <= 4",
+   "stages": [
+    "sol"
+   ],
+   "results": [
+    {
+     "missing": "sol"
+    },
+    {
+     "missing": "sol"
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "missing": "sol"
+    },
+    {
+     "value": 1
+    },
+    {
+     "missing": "sol"
+    },
+    {
+     "value": 1
+    },
+    {
+     "missing": "sol"
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 0
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 1
+    },
+    {
+     "value": 0
+    }
+   ]
+  }
+ ],
+ "refused": [
+  "__import__('os').system('id')",
+  "luna.passes.__class__",
+  "luna['passes']",
+  "(lambda: 1)()",
+  "1 if true else 0",
+  "[1, 2]",
+  "'a' == 'a'",
+  "luna.secret > 1",
+  "x > 1",
+  "luna.passes * 2",
+  "1.5 > 1",
+  "luna.passes ** 2",
+  "true.passes > 0",
+  "True.passes > 0",
+  "",
+  "   ",
+  "luna.passes >",
+  "open('x')",
+  "+luna.passes",
+  "~luna.passes",
+  "luna.passes / 2",
+  "luna.passes // 2",
+  "luna.passes % 2",
+  "luna.passes & 1",
+  "luna.passes | 1",
+  "luna.passes << 1",
+  "luna.passes in [1]",
+  "luna.passes is 1",
+  "luna.passes not in (1, 2)",
+  "None",
+  "None == 1",
+  "luna.passes = 1",
+  "01 > 0",
+  "1e3 > 0",
+  "luna.passes, 1",
+  "{}",
+  "luna[0]",
+  "lambda: 1",
+  "if.passes > 0",
+  "luna.passes.passes",
+  "luna.passes()",
+  "(luna.passes",
+  "luna.passes)",
+  "not",
+  "luna.passes and",
+  "-",
+  "luna.",
+  ".passes"
+ ],
+ "hashes": [
+  {
+   "files": {},
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+   "files": {
+    "profile.toml": "a = 1\n"
+   },
+   "sha256": "8fede6be0f299a0def5ead706191ea01c42688efda2bba031ad601be2ec608d7"
+  },
+  {
+   "files": {
+    "a/b": "1",
+    "a-b/x": "2",
+    "a.b": "3",
+    "A": "4",
+    "b/c/d.txt": "5",
+    "ü.txt": "6",
+    "ab": "7",
+    ".hidden": "h",
+    "sub/.dot/x": "d",
+    "__pycache__/m.pyc": "c",
+    "z/__pycache__/n": "n",
+    "z/keep": "k"
+   },
+   "sha256": "b0a5af1fec30361255f1297cfd92b18aa14292a05c75dac8e320fc067a0d1a69"
+  }
+ ],
+ "realm_decisions": [
+  {
+   "tier": null,
+   "rule": 0,
+   "missing_stage": "luna"
+  },
+  {
+   "tier": null,
+   "rule": 2,
+   "missing_stage": "sol"
+  },
+  {
+   "tier": "MEDIUM",
+   "rule": 4,
+   "missing_stage": null
+  },
+  {
+   "tier": "NONE_BLOCKED",
+   "rule": 0,
+   "missing_stage": null
+  },
+  {
+   "tier": "NONE_TOO_EASY",
+   "rule": 1,
+   "missing_stage": null
+  },
+  {
+   "tier": "NONE_ZERO_PASS",
+   "rule": 6,
+   "missing_stage": null
+  },
+  {
+   "tier": null,
+   "rule": 2,
+   "missing_stage": "sol"
+  },
+  {
+   "tier": null,
+   "rule": 5,
+   "missing_stage": "opus"
+  },
+  {
+   "tier": null,
+   "rule": 0,
+   "missing_stage": "luna"
+  },
+  {
+   "tier": null,
+   "rule": 5,
+   "missing_stage": "opus"
+  },
+  {
+   "tier": null,
+   "rule": 0,
+   "missing_stage": "luna"
+  },
+  {
+   "tier": "NONE_TOO_EASY",
+   "rule": 1,
+   "missing_stage": null
+  },
+  {
+   "tier": "NONE_TOO_EASY",
+   "rule": 1,
+   "missing_stage": null
+  },
+  {
+   "tier": "NONE_ZERO_PASS",
+   "rule": 6,
+   "missing_stage": null
+  },
+  {
+   "tier": "HARD",
+   "rule": 7,
+   "missing_stage": null
+  },
+  {
+   "tier": "EASY",
+   "rule": 2,
+   "missing_stage": null
+  }
+ ]
+}

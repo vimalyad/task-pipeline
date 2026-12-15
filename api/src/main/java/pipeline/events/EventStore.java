@@ -82,6 +82,12 @@ public class EventStore {
             case "family.released" -> jdbc.update("""
                     update families set holds = coalesce((select jsonb_agg(x) from jsonb_array_elements(holds) x where x->>'kind' <> ?), '[]'::jsonb),
                       updated_at=? where id=?""", String.valueOf(p.get("kind")), t, fam);
+            // the pin is written once; a later event never moves a family to another profile
+            case "family.profile" -> {
+                if (p.get("profile_id") != null)
+                    jdbc.update("update families set profile_id=?, profile_sha256=? where id=? and profile_id is null",
+                            str(p.get("profile_id")), p.get("profile_sha256") == null ? null : str(p.get("profile_sha256")), fam);
+            }
             case "family.author" -> jdbc.update("update families set author=?::jsonb, updated_at=? where id=?",
                     json(Map.of("name", str(p.get("name")), "email", str(p.get("email")), "task_id", str(p.get("task_id")))), t, fam);
             case "family.tagged" -> jdbc.update("update families set tags=?::jsonb where id=?", jsonList(p.get("tags")), fam);
@@ -301,11 +307,14 @@ public class EventStore {
             // ---------------------------------------------------------- controls phase: Micro1 lifecycle, overrides, edits
             case "micro1.submitted" -> jdbc.update("""
                     insert into micro1_submissions(family_id, attempt, realm_task_id, realm_url, version, package_path, package_sha256,
-                      submitted_at, outcome, results, note, created_at, updated_at)
-                    values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?) on conflict (family_id, attempt) do nothing""",
+                      submitted_at, outcome, results, note, created_at, updated_at, platform, external_id)
+                    values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, coalesce(?, 'realm'), coalesce(?, ?)) on conflict (family_id, attempt) do nothing""",
                     fam, intOrNull(p.get("attempt")), p.get("realm_task_id"), p.get("realm_url"), intOrNull(p.get("version")),
                     p.get("package_path"), p.get("package_sha256"), p.get("submitted_at") == null ? t : ts(p.get("submitted_at")),
-                    p.get("outcome"), json(p.get("results") == null ? Map.of() : p.get("results")), p.get("note"), t, t);
+                    p.get("outcome"), json(p.get("results") == null ? Map.of() : p.get("results")), p.get("note"), t, t,
+                    p.get("platform") == null ? null : str(p.get("platform")),
+                    p.get("external_id") == null ? null : str(p.get("external_id")),
+                    p.get("realm_task_id") == null ? null : str(p.get("realm_task_id")));
             case "micro1.results" -> jdbc.update("update micro1_submissions set results=?::jsonb, note=coalesce(?, note), updated_at=? where family_id=? and attempt=?",
                     json(p.get("results") == null ? Map.of() : p.get("results")), p.get("note"), t, fam, intOrNull(p.get("attempt")));
             case "micro1.outcome" -> jdbc.update("update micro1_submissions set outcome=?, updated_at=? where family_id=? and attempt=?",
