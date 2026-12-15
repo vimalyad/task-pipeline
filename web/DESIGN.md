@@ -44,7 +44,7 @@ of Linear, Vercel and Stripe: neutral, dense where it helps, and plain-spoken.
 
 - A sticky 56 px header. It is full-bleed (background and bottom border span the window) with its
   content in the same centred 76 rem container as the page. On the left: the product name and
-  navigation (Overview, Tasks, Up next, Research, Notes, Costs, Files; below 1024 px it moves into the
+  navigation (Overview, Desk, Tasks, Up next, Research, Notes, Costs, Files; below 1024 px it moves into the
   menu sheet). On the right: Jump to (Ctrl+K), the live status, budget, Pause all, the bell and
   Settings. Below 1280 px Jump to shrinks to an icon and the live status and the "Pause all" label hide,
   so the header never overflows at 1024 px.
@@ -92,6 +92,14 @@ of Linear, Vercel and Stripe: neutral, dense where it helps, and plain-spoken.
   attempt's reward (for example "0.50"), the average, and a pass count at 0.8 or more, instead of
   pass/fail chips and the difficulty rules.
 
+- **Desk** (`/desk`): answers "what must I do?" across every task, SWE build and platform. Tabs by status (Waiting
+  for you, Approved, Done, Dismissed; `?status=`), a search, a kind filter and "Show dry-run tasks" (`?dry=1`). Items are
+  grouped by kind in a fixed order (approvals, instructions, human-only texts, person-only platform steps, steps the
+  connector can't do yet, review points, paused tasks, SWE builds), each a dense row: what to do, where (a link to the task,
+  the right tab or SWE builds), the target, when, the evidence, and Details (history and raw details). Stored items have
+  Approve (approval requests only, with a confirmation that says nothing runs now), Mark done and Dismiss; done or dismissed
+  ones have Reopen. Live items (holds, instruction gates, review points, SWE holds) only link to where the work is done and
+  say they clear by themselves.
 - **Research request page:** ideas are one column of full-width cards (no two-column grid, which left
   holes when cards differ in height). Order: to decide, being revised, added to Up next, then
   rejected. Rejected ideas are one compact row (title, verdict, reason) that expands to the full card;
@@ -296,6 +304,7 @@ dialogs and toasts.
 | `["trial", job, trial]` | 60 s | Fetched when an attempt is opened |
 | `["family", id, "tree" / "file" / "file-history", v, …]` | 60 s / 30 s / 30 s | SSE `file.*` invalidates |
 | `["family", id, "stage-settings"]` | 60 s | |
+| `["desk", "real" / "with-dry-runs"]` | 10 s | Polls every 30 s; SSE `desk.*`, holds, instruction, `micro1.point` and `swe.build.*` invalidate |
 
 Every controls-phase query checks again once a minute after any error, so a missing endpoint (404) shows
 "isn't available yet" and recovers by itself when the backend ships it.

@@ -49,6 +49,9 @@ export const keys = {
   lessons: ["lessons"] as const,
   lessonRepeats: ["lessons", "repeats"] as const,
   lessonCalibration: ["lessons", "calibration"] as const,
+  // the desk: everything a person must do
+  desk: ["desk"] as const,
+  deskList: (dry: boolean) => ["desk", dry ? "with-dry-runs" : "real"] as const,
 };
 
 /** Endpoints the backend is still adding: when missing, check again every minute instead of erroring loudly. */
@@ -122,6 +125,15 @@ export const useLessonRepeats = () =>
   useQuery({ queryKey: keys.lessonRepeats, queryFn: () => api.get("/api/lessons/repeats?limit=200") as Promise<Row>, staleTime: 30_000, refetchInterval: laterIfMissing(120_000) });
 export const useLessonCalibration = () =>
   useQuery({ queryKey: keys.lessonCalibration, queryFn: () => api.get("/api/lessons/calibration") as Promise<Row>, staleTime: 60_000 });
+/** Every desk item (stored and derived, every status) in one list; the page filters it. */
+export const useDesk = (dry: boolean) =>
+  useQuery({
+    queryKey: keys.deskList(dry),
+    queryFn: () => api.get(`/api/desk?status=all&limit=2000&dryrun=${dry ? "include" : "exclude"}`) as Promise<Row>,
+    staleTime: 10_000,
+    placeholderData: keepPreviousData,
+    refetchInterval: laterIfMissing(30_000),
+  });
 export const useStageSettings = () =>
   useQuery({ queryKey: keys.stages, queryFn: () => api.get("/api/settings/stages") as Promise<Row>, staleTime: 5 * 60_000, refetchInterval: laterIfMissing(false) });
 
