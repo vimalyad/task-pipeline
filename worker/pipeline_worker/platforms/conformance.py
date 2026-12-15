@@ -46,6 +46,8 @@ SIGNATURES: dict[Capability, tuple[str, ...]] = {
     C.CLAIM: ("idea_ref",),
     C.DISPUTE: ("task_ref", "check", "reason"),
     C.MESSAGE_AGENT: ("task_ref", "text"),
+    C.REFERENCES: ("task_ref", "dest"),
+    C.STATUS: ("task_ref",),
 }
 
 # What each capability returns: (type, item type for lists).
@@ -62,12 +64,14 @@ RETURNS: dict[Capability, tuple[type, type | None]] = {
     C.CLAIM: (dict, None),
     C.DISPUTE: (dict, None),
     C.MESSAGE_AGENT: (dict, None),
+    C.REFERENCES: (Path, None),
+    C.STATUS: (dict, None),
 }
 
 # Calls that only read from the platform. Fixtures are recorded from these and nothing else.
-READ_ONLY = frozenset({C.LIST_IDEAS, C.CHECKS, C.EVAL_RESULTS, C.FEEDBACK})
-# Calls that change something on the platform, record something there or spend its budget. download is in neither
-# set: it reads the platform but writes local files.
+READ_ONLY = frozenset({C.LIST_IDEAS, C.CHECKS, C.EVAL_RESULTS, C.FEEDBACK, C.STATUS})
+# Calls that change something on the platform, record something there or spend its budget. download and references
+# are in neither set: they read the platform but write local files.
 PLATFORM_WRITES = frozenset({C.UPLOAD, C.RUN_EVAL, C.AUTHOR, C.SUBMIT, C.CLAIM, C.DISPUTE, C.MESSAGE_AGENT})
 
 Caller = Callable[..., Outcome]

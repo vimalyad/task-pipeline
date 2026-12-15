@@ -25,6 +25,8 @@ def fake_for(rec):
         return FakeConnector(checks={task: [CheckResult(**d) for d in rec.raw]})
     if rec.capability == Capability.EVAL_RESULTS:
         return FakeConnector(eval_results={task: [EvalResult(**d) for d in rec.raw]})
+    if rec.capability == Capability.STATUS:
+        return FakeConnector()
     return FakeConnector(feedback={task: [ReviewPoint(**d) for d in rec.raw]})
 
 
@@ -35,7 +37,8 @@ def fake_exercise(tmp_path):
     return {"list_ideas": (5,), "download": ("task-x", tmp_path / "dl"), "upload": (pkg,), "checks": ("task-1",),
             "run_eval": ("task-1", "frontier"), "eval_results": ("task-1",), "feedback": ("task-1",),
             "author": (pkg, "Reply with the task name. Do not edit any file."), "submit": ("task-1",),
-            "claim": ("idea-1",), "dispute": ("task-1", "leakage", "reason"), "message_agent": ("task-1", "hello")}
+            "claim": ("idea-1",), "dispute": ("task-1", "leakage", "reason"), "message_agent": ("task-1", "hello"),
+            "references": ("task-x", tmp_path / "refs"), "status": ("task-1",)}
 
 
 class ExampleCliConnector:
@@ -78,8 +81,8 @@ def profiles_using(platform):
 
 
 class ScriptedHelix:
-    """Answers the helix commands that are not read-only (download, upload, author) with canned output, so their
-    return types can be checked without the CLI. Recordings never hold these calls."""
+    """Answers the helix commands that are not read-only (download, references, upload, author) with canned CLI
+    envelopes, so their return types can be checked without the CLI. Recordings never hold these calls."""
 
     def __init__(self, dest):
         self.dest = dest
@@ -88,10 +91,16 @@ class ScriptedHelix:
     def __call__(self, argv, *args, **kwargs):
         argv = [str(a) for a in argv]
         self.calls.append(tuple(argv))
-        if argv[:3] == ["helix", "task", "download"]:
-            (self.dest / argv[3]).mkdir(parents=True)
-        uploaded = argv[:3] == ["helix", "task", "upload"]
-        stdout = json.dumps({"task_ref": "task-1", "uploaded": True}) if uploaded else ""
+        data = {}
+        if argv[1:3] == ["task", "download"]:
+            data = {"path": str(self.dest / argv[3])}
+        elif argv[1:4] == ["task", "references", "download"]:
+            data = {"path": str(self.dest / f"{argv[4]}-references")}
+        elif argv[1:3] == ["task", "upload"]:
+            data = {"task_ref": "task-1", "uploaded": True}
+        if "path" in data:
+            Path(data["path"]).mkdir(parents=True)
+        stdout = json.dumps({"ok": True, "code": "OK", "message": "scripted", "data": data})
         return subprocess.CompletedProcess(argv, 0, stdout=stdout, stderr="")
 
 
@@ -101,13 +110,15 @@ def test_helix_connector_conforms_under_every_helix_profile(profile_id, tmp_path
     pkg = tmp_path / "pkg"
     pkg.mkdir()
     runner = ScriptedHelix(tmp_path / "dl")
-    assert_conformance(HelixConnector(runner=runner), actions=load_profile(profile_id).actions,
-                       exercise={"download": ("task-1", tmp_path / "dl"), "upload": (pkg,),
+    assert_conformance(HelixConnector(binary="helix", runner=runner, log_path=None),
+                       actions=load_profile(profile_id).actions,
+                       exercise={"download": ("task-1", tmp_path / "dl"), "references": ("task-1", tmp_path / "dl"),
+                                 "upload": (pkg,),
                                  "author": (pkg, "Reply with the task name. Do not edit any file.")},
-                       recordings=recs, replay=lambda rec: HelixConnector(runner=ReplayRunner([rec])),
+                       recordings=recs, replay=lambda rec: HelixConnector(binary="helix", runner=ReplayRunner([rec]), log_path=None),
                        require_recordings=True)
-    assert [c[:3] for c in runner.calls] == [("helix", "task", "download"), ("helix", "task", "upload"),
-                                             ("helix", "task", "author")]
+    assert [c[:3] for c in runner.calls] == [("helix", "task", "download"), ("helix", "task", "references"),
+                                             ("helix", "task", "upload"), ("helix", "task", "author")]
 
 
 def test_helix_profiles_include_the_live_one_and_the_drafts():
@@ -163,7 +174,7 @@ def test_replay_runner_refuses_any_unrecorded_command():
 def test_tables_cover_every_capability():
     assert set(SIGNATURES) == set(Capability)
     assert not READ_ONLY & PLATFORM_WRITES
-    assert set(Capability) - READ_ONLY - PLATFORM_WRITES == {Capability.DOWNLOAD}
+    assert set(Capability) - READ_ONLY - PLATFORM_WRITES == {Capability.DOWNLOAD, Capability.REFERENCES}
 
 
 def test_helix_profiles_gate_every_platform_write():
