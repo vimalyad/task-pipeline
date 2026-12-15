@@ -1,0 +1,20 @@
+{
+ "ok": true,
+ "code": "OK",
+ "message": "synthetic task list",
+ "data": {
+  "tasks": [
+   {
+    "directory": "/home/user/tasks/swe_multimodal/tasks/demo-task",
+    "download_command": "helix task download demo-task",
+    "downloaded": true,
+    "name": "demo-task",
+    "pipeline": "swe_multimodal",
+    "read_only": false,
+    "state": "editable",
+    "task_id": "00000000-0000-0000-0000-000000000001",
+    "url": "https://helix.invalid/pipelines/00000000-0000-0000-0000-000000000002/tasks/00000000-0000-0000-0000-000000000001"
+   }
+  ]
+ }
+}

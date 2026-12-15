@@ -23,12 +23,18 @@ public class StageConfigService {
     public static final String KEY = "stages_config";
     public static final List<String> STAGES = List.of("design", "build", "revise", "repair", "qc", "scout", "analyze", "parse", "instruction");
     /** Fields a stage config may set. */
-    public static final Set<String> FIELDS = Set.of("engine", "model", "fallback", "timeout_min", "effort");
+    public static final Set<String> FIELDS = Set.of("engine", "model", "fallback", "timeout_min", "effort", "provider");
     /** Stages that make one direct API call (no agent): engine api or none only. */
     public static final Set<String> API_ONLY = Set.of("parse");
     public static final List<String> ENGINES = List.of("claude", "codex", "api", "none");
-    /** These stages run only on BetterRate (Codex CLI with the BetterRate provider), never on the Claude subscription. */
+    /** These stages never run on the subscription: codex on BetterRate, or the claude engine with provider gateway. */
     public static final Set<String> BETTERRATE_ONLY = Set.of("revise", "repair", "qc");
+    /** provider: "" or "default" = the engine's usual one (subscription, BetterRate); "gateway" = the model gateway
+     *  (worker module gateway.py). A fallback entry names it as engine@provider[:model]. */
+    public static final String GATEWAY = "gateway";
+    public static final List<String> PROVIDERS = List.of("", "default", GATEWAY);
+    /** Engines that can run through the gateway (GATEWAY_OPENAI_BASE_URL is not used). */
+    public static final Set<String> GATEWAY_ENGINES = Set.of("claude", "api");
     public static final List<String> MODES = List.of("until_target", "always");
     /** [pipeline] instruction_mode: ai_draft = the drafter writes and submits a labelled AI pre-screen draft; human = wait for a person. */
     public static final List<String> INSTRUCTION_MODES = List.of("ai_draft", "human");
@@ -66,8 +72,27 @@ public class StageConfigService {
     private static Map<String, Object> stage(String engine, String model, List<String> fallback, int timeoutMin, String effort) {
         Map<String, Object> s = new LinkedHashMap<>();
         s.put("engine", engine); s.put("model", model); s.put("fallback", new ArrayList<>(fallback)); s.put("timeout_min", timeoutMin);
-        s.put("effort", effort);
+        s.put("effort", effort); s.put("provider", "");
         return s;
+    }
+
+    /**
+     * A settings layer that sets the engine (for [health]: the model) without a provider means the engine's usual provider:
+     * a provider never carries over from a lower layer onto an engine it was not chosen for. Same rule in the worker.
+     */
+    static Map<String, Object> bindProvider(Map<String, Object> layer, String key) {
+        if (!layer.containsKey(key) || layer.containsKey("provider")) return layer;
+        Map<String, Object> out = new LinkedHashMap<>(layer);
+        out.put("provider", "");
+        return out;
+    }
+
+    static String provider(Object p) {
+        return p == null ? "" : String.valueOf(p).trim().toLowerCase(Locale.ROOT);
+    }
+
+    static boolean isGateway(Object p) {
+        return GATEWAY.equals(provider(p));
     }
 
     /** Defaults from the code plus pipeline.toml. */
@@ -99,7 +124,7 @@ public class StageConfigService {
         Map<String, Object> tomlStages = table(t, "stages");
         for (String name : STAGES) {
             Map<String, Object> o = table(tomlStages, name);
-            ((Map<String, Object>) st.get(name)).putAll(o);
+            ((Map<String, Object>) st.get(name)).putAll(bindProvider(o, "engine"));
         }
         Map<String, Object> pl = table(t, "pipeline");
         Map<String, Object> out = new LinkedHashMap<>();
@@ -112,6 +137,7 @@ public class StageConfigService {
         for (String name : EXTRA.keySet()) {
             Map<String, Object> e = new LinkedHashMap<>(EXTRA.get(name));
             Map<String, Object> src = name.equals("ladder_effort") ? table(table(t, "harbor"), "ladder_effort") : table(t, name);
+            if (name.equals("health")) src = bindProvider(src, "model");
             for (var x : src.entrySet()) if (e.containsKey(x.getKey())) e.put(x.getKey(), x.getValue());
             out.put(name, e);
         }
@@ -124,6 +150,7 @@ public class StageConfigService {
         EXTRA.put("claude_limit", new LinkedHashMap<>(Map.of("enabled", true, "probe_every_min", 15, "failover", true)));
         Map<String, Object> h = new LinkedHashMap<>();
         h.put("enabled", true); h.put("every_min", 30); h.put("run_cap_usd", 0.5); h.put("day_cap_usd", 8.0); h.put("model", "gpt-6.1-sol");
+        h.put("provider", "");
         EXTRA.put("health", h);
         Map<String, Object> le = new LinkedHashMap<>();
         le.put("luna", ""); le.put("haiku", ""); le.put("sol", ""); le.put("opus", "");
@@ -151,6 +178,9 @@ public class StageConfigService {
                 if (rc < 0 || rc > 2) throw new Invalid("health.run_cap_usd must be 0 to 2");
                 if (dc < 0 || dc > 20) throw new Invalid("health.day_cap_usd must be 0 to 20");
                 if (String.valueOf(v.get("model")).isBlank()) throw new Invalid("health.model must be non-empty");
+                if (!PROVIDERS.contains(provider(v.get("provider")))) throw new Invalid("health.provider must be one of " + PROVIDERS);
+                if (isGateway(v.get("provider")) && String.valueOf(v.get("model")).trim().startsWith("gpt-"))
+                    throw new Invalid("health: the gateway runs claude-* models only (GATEWAY_OPENAI_BASE_URL is not used)");
             }
             case "ladder_effort" -> {
                 for (var e : v.entrySet()) {
@@ -188,7 +218,8 @@ public class StageConfigService {
             source = "settings v" + ver;
             Map<String, Object> st = (Map<String, Object>) out.get("stages");
             Map<String, Object> ss = sv.get("stages") instanceof Map<?, ?> m ? (Map<String, Object>) m : Map.of();
-            for (String name : STAGES) if (ss.get(name) instanceof Map<?, ?> o) ((Map<String, Object>) st.get(name)).putAll((Map<String, Object>) o);
+            for (String name : STAGES)
+                if (ss.get(name) instanceof Map<?, ?> o) ((Map<String, Object>) st.get(name)).putAll(bindProvider((Map<String, Object>) o, "engine"));
             if (sv.get("hardening_rounds") != null) out.put("hardening_rounds", num(sv.get("hardening_rounds"), 3));
             if (sv.get("hardening_mode") != null) out.put("hardening_mode", String.valueOf(sv.get("hardening_mode")));
             if (sv.get("instruction_mode") != null && INSTRUCTION_MODES.contains(String.valueOf(sv.get("instruction_mode"))))
@@ -196,7 +227,8 @@ public class StageConfigService {
             for (String name : EXTRA.keySet())
                 if (sv.get(name) instanceof Map<?, ?> m) {
                     Map<String, Object> e = (Map<String, Object>) out.get(name);
-                    for (var x : ((Map<String, Object>) m).entrySet()) if (e.containsKey(x.getKey())) e.put(x.getKey(), x.getValue());
+                    Map<String, Object> layer = name.equals("health") ? bindProvider((Map<String, Object>) m, "model") : (Map<String, Object>) m;
+                    for (var x : layer.entrySet()) if (e.containsKey(x.getKey())) e.put(x.getKey(), x.getValue());
                 }
         }
         out.put("version", ver);
@@ -205,6 +237,8 @@ public class StageConfigService {
         out.put("allowed_modes", MODES);
         out.put("allowed_instruction_modes", INSTRUCTION_MODES);
         out.put("betterrate_only", new TreeSet<>(BETTERRATE_ONLY));
+        out.put("allowed_providers", PROVIDERS);
+        out.put("gateway_engines", new TreeSet<>(GATEWAY_ENGINES));
         out.put("api_only", new TreeSet<>(API_ONLY));
         return out;
     }
@@ -262,20 +296,34 @@ public class StageConfigService {
     public static void validateStage(String name, Map<String, Object> s) {
         String engine = String.valueOf(s.get("engine"));
         if (!ENGINES.contains(engine)) throw new Invalid("stages." + name + ".engine must be one of " + ENGINES);
+        String prov = provider(s.get("provider"));
+        if (!PROVIDERS.contains(prov)) throw new Invalid("stages." + name + ".provider must be one of " + PROVIDERS);
+        boolean gw = GATEWAY.equals(prov);
+        if (gw && !GATEWAY_ENGINES.contains(engine))
+            throw new Invalid("stages." + name + ": provider gateway runs only the claude and api engines (GATEWAY_OPENAI_BASE_URL is not used)");
         if (API_ONLY.contains(name) && !Set.of("api", "none").contains(engine))
-            throw new Invalid("stages." + name + ".engine must be api (one BetterRate API call) or none (rules only)");
+            throw new Invalid("stages." + name + ".engine must be api (one API call) or none (rules only)");
         String model = s.get("model") == null ? "" : String.valueOf(s.get("model")).trim();
         if (!engine.equals("none") && model.isEmpty()) throw new Invalid("stages." + name + ".model must be non-empty");
+        if (gw && model.startsWith("gpt-")) throw new Invalid("stages." + name + ": the gateway runs claude-* models only, not " + model);
         Object fb = s.get("fallback");
         if (fb != null && !(fb instanceof List<?>)) throw new Invalid("stages." + name + ".fallback must be a list");
         List<?> fl = fb == null ? List.of() : (List<?>) fb;
         for (Object f : fl) {
-            String fe = String.valueOf(f).split(":", 2)[0];
-            if (!ENGINES.contains(fe) || fe.equals("none")) throw new Invalid("stages." + name + ".fallback entries must be engine or engine:model with engine in " + ENGINES);
-            if (BETTERRATE_ONLY.contains(name) && fe.equals("claude")) throw new Invalid("stages." + name + " runs only on BetterRate: no claude fallback");
+            String[] em = String.valueOf(f).split(":", 2);
+            String[] ep = em[0].split("@", 2);
+            String fe = ep[0];
+            String fp = ep.length > 1 ? provider(ep[1]) : "";
+            if (!ENGINES.contains(fe) || fe.equals("none"))
+                throw new Invalid("stages." + name + ".fallback entries must be engine, engine:model, engine@gateway or engine@gateway:model with engine in " + ENGINES);
+            if (!PROVIDERS.contains(fp)) throw new Invalid("stages." + name + ".fallback entry '" + f + "': provider must be one of " + PROVIDERS);
+            if (GATEWAY.equals(fp) && !GATEWAY_ENGINES.contains(fe))
+                throw new Invalid("stages." + name + ".fallback entry '" + f + "': the gateway runs only the claude and api engines");
+            if (BETTERRATE_ONLY.contains(name) && fe.equals("claude") && !GATEWAY.equals(fp))
+                throw new Invalid("stages." + name + " never runs on the subscription: a claude fallback must be claude@gateway");
         }
-        if (BETTERRATE_ONLY.contains(name) && !engine.equals("codex"))
-            throw new Invalid("stages." + name + " runs only on BetterRate: engine must be codex");
+        if (BETTERRATE_ONLY.contains(name) && !engine.equals("codex") && !(engine.equals("claude") && gw))
+            throw new Invalid("stages." + name + " never runs on the subscription: engine codex (BetterRate), or claude with provider gateway");
         if (s.get("timeout_min") != null) {
             int t = num(s.get("timeout_min"), -1);
             if (t < 1 || t > 600) throw new Invalid("stages." + name + ".timeout_min must be 1 to 600");

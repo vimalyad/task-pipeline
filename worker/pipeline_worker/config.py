@@ -104,7 +104,10 @@ STAGES = ["design", "build", "revise", "repair", "qc", "scout", "analyze", "pars
 FAILOVER_MODEL = {"build": "gpt-6.2-sol", "revise": "gpt-6.2-sol", "repair": "gpt-6.2-sol"}
 FAILOVER_DEFAULT = "gpt-6.1-sol"
 ENGINES = ["claude", "codex", "api", "none"]
+# Never on the subscription: `codex` on BetterRate, or the claude engine with provider "gateway" (gateway.py).
 BETTERRATE_ONLY = {"revise", "repair", "qc"}
+GATEWAY = "gateway"
+GATEWAY_ENGINES = ("claude", "api")
 ROLE_STAGE = {"design": "design", "build-create": "build", "build-repair": "repair", "build-revise": "revise",
               "build-rework": "revise", "scout": "scout", "qc": "qc", "analyze": "analyze", "parse": "parse",
               "instruction": "instruction"}
@@ -131,7 +134,8 @@ def effective_stages() -> dict:
     first_model = codex_model if first == "codex" else claude_model
 
     def st(engine, model, fallback, tmin):
-        return {"engine": engine, "model": model, "fallback": list(fallback), "timeout_min": tmin, "effort": None}
+        return {"engine": engine, "model": model, "fallback": list(fallback), "timeout_min": tmin, "effort": None,
+                "provider": ""}
 
     out = {
         "design": st(first, first_model, fb, 240), "build": st(first, first_model, fb, 240),
@@ -144,40 +148,66 @@ def effective_stages() -> dict:
     }
     for name, t in (s.get("stages") or {}).items():
         if name in out and isinstance(t, dict):
-            out[name].update(t)
+            out[name].update(bind_provider(t))
     raw = _db_setting("stages_config")
     if raw:
         try:
             saved = json.loads(raw)
             for name, t in (saved.get("stages") or {}).items():
                 if name in out and isinstance(t, dict):
-                    out[name].update(t)
+                    out[name].update(bind_provider(t))
         except Exception:
             pass
     return out
+
+
+def bind_provider(layer: dict, key: str = "engine") -> dict:
+    """A settings layer that sets the engine (or, for [health], the model) without a provider means the usual provider:
+    the provider never carries over from a lower layer onto an engine it was not chosen for. Same rule in the API."""
+    if key in layer and "provider" not in layer:
+        return {**layer, "provider": ""}
+    return layer
+
+
+def is_gateway(provider) -> bool:
+    return str(provider or "").strip().lower() == GATEWAY
 
 
 def stage_cfg(name: str, ctx: dict | None = None) -> dict:
     """The stage config a family started with (ctx.stages, snapshotted in its workflow input), else the effective config."""
     snap = ((ctx or {}).get("stages") or {}).get(name)
     cfg = dict(snap) if isinstance(snap, dict) else dict(effective_stages().get(name) or {})
-    if name in BETTERRATE_ONLY:   # BetterRate only: never the Claude subscription, never a Claude fallback
-        cfg["engine"] = "codex"
-        cfg["fallback"] = [f for f in (cfg.get("fallback") or []) if not str(f).startswith("claude")]
+    if not (cfg.get("engine") in GATEWAY_ENGINES and is_gateway(cfg.get("provider"))):
+        cfg["provider"] = ""
+    if name in BETTERRATE_ONLY:   # never the subscription: `codex` on BetterRate, or `claude` through the gateway
+        if not (cfg.get("engine") == "claude" and is_gateway(cfg.get("provider"))):
+            cfg["engine"] = "codex"
+        cfg["fallback"] = [f for f in (cfg.get("fallback") or [])
+                           if not (str(f).startswith("claude") and not _entry_gateway(f))]
     return cfg
 
 
-def engine_chain(cfg: dict) -> list[tuple[str, str]]:
-    """[(engine, model)] in order: the stage engine, then its fallbacks ("codex", "codex:model", "claude", "claude:model")."""
+def _entry_gateway(entry) -> bool:
+    head = str(entry).partition(":")[0]
+    return is_gateway(head.partition("@")[2])
+
+
+def engine_chain(cfg: dict) -> list[tuple[str, str, str]]:
+    """[(engine, model, provider)] in order: the stage engine, then its fallbacks ("codex", "codex:model", "claude",
+    "claude:model", "claude@gateway", "claude@gateway:model"). provider is "gateway" or "" (the engine's usual one:
+    the subscription for claude, BetterRate for codex and api)."""
     ag = settings().get("agents", {})
     dflt = {"claude": ag.get("claude_model", "opus"), "codex": ag.get("codex_model", "gpt-6.1-sol")}
     chain = []
-    if cfg.get("engine") and cfg["engine"] != "none":
-        chain.append((cfg["engine"], cfg.get("model") or dflt.get(cfg["engine"], "")))
+    eng = cfg.get("engine")
+    if eng and eng != "none":
+        prov = GATEWAY if eng in GATEWAY_ENGINES and is_gateway(cfg.get("provider")) else ""
+        chain.append((eng, cfg.get("model") or dflt.get(eng, ""), prov))
     for f in cfg.get("fallback") or []:
-        e, _, m = str(f).partition(":")
+        head, _, m = str(f).partition(":")
+        e, _, p = head.partition("@")
         if e in ("claude", "codex", "api"):
-            chain.append((e, m or dflt.get(e, "")))
+            chain.append((e, m or dflt.get(e, ""), GATEWAY if e in GATEWAY_ENGINES and is_gateway(p) else ""))
     return chain
 
 
@@ -193,7 +223,7 @@ def dryrun_cfg(family_id: str | None, ctx: dict | None) -> dict | None:
 # Same overlay rules as the API's StageConfigService: code defaults < pipeline.toml < the latest saved stages_config version.
 EXTRA_DEFAULTS = {
     "claude_limit": {"enabled": True, "probe_every_min": 15, "failover": True},
-    "health": {"enabled": True, "every_min": 30, "run_cap_usd": 0.5, "day_cap_usd": 8.0, "model": "gpt-6.1-sol"},
+    "health": {"enabled": True, "every_min": 30, "run_cap_usd": 0.5, "day_cap_usd": 8.0, "model": "gpt-6.1-sol", "provider": ""},
     "ladder_effort": {"luna": "", "haiku": "", "sol": "", "opus": ""},
 }
 LADDER_EFFORTS = {"claude": ("low", "medium", "high", "xhigh", "max"),
@@ -206,13 +236,13 @@ def extra_setting(name: str) -> dict:
     s = settings()
     t = (s.get("harbor") or {}).get("ladder_effort") if name == "ladder_effort" else s.get(name)
     if isinstance(t, dict):
-        out.update(t)
+        out.update(bind_provider(t, "model") if name == "health" else t)
     raw = _db_setting("stages_config")
     if raw:
         try:
             sv = json.loads(raw).get(name)
             if isinstance(sv, dict):
-                out.update(sv)
+                out.update(bind_provider(sv, "model") if name == "health" else sv)
         except Exception:
             pass
     return out

@@ -27,6 +27,8 @@ class Capability(StrEnum):
     CLAIM = "claim"                    # claim(idea_ref: str) -> dict
     DISPUTE = "dispute"                # dispute(task_ref: str, check: str, reason: str) -> dict
     MESSAGE_AGENT = "message_agent"    # message_agent(task_ref: str, text: str) -> dict
+    REFERENCES = "references"          # references(task_ref: str, dest: Path) -> Path   (a claimed idea's brief and files)
+    STATUS = "status"                  # status(task_ref: str | Path | None) -> dict     (sync state, read only)
 
 
 # auto: the pipeline does it. approve: the pipeline does it once a person approved this exact call.
