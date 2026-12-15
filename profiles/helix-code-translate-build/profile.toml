@@ -1,0 +1,147 @@
+# DRAFT: the Helix "Code Translate Build" task kind, built from rv 0.0.155's repotranslate realm. mode = "off": nothing may
+# run it. Its task format comes from rv and its Helix-side rules are copied from helix-swe-multimodal. Every
+# value not read from rv is marked "# GUESS:". SOURCES.md says where each value came from and what stays
+# unknown.
+
+[profile]
+schema_version = 1
+id = "helix-code-translate-build"
+platform = "helix"
+kind = "repotranslate"              # also the rv realm
+connector = "helix"
+mode = "off"
+# GUESS: realm mapping, by name only (translate a repo, then build and test the target). The weakest of the six.
+
+[template]
+source = "rv"                       # GUESS: Helix ships its own, newer template (as it did for SWE Multimodal)
+rv_realm = "repotranslate"
+environment_id = "sycamore"
+task_name_prefix = "sycamore/"
+
+[source]
+from = ["helix-seeded-ideas"]       # GUESS: SWE Multimodal seeds ideas; unknown here
+
+[build]
+authoring = "helix-author"          # GUESS: SWE Multimodal's rule that model edits happen only inside `helix task author`
+harness = "claude"
+# rv task_files. GUESS: Helix's SWE Multimodal template dropped AGENTS.md; this one may too.
+required_files = [
+  "task.toml", "AGENTS.md", "instruction.md", "environment/Dockerfile", "solution/solve.sh", "tests/test.sh",
+  "tests/config.json", "tests/log_parsers.py", "tests/test_patch.diff",
+]
+managed_files = []                  # rv pins no harness for this realm (its template test.sh is empty)
+agent_timeout_sec = 3600
+resources = { cpus = 2, memory_mb = 4096, storage_mb = 20480, gpus = 0, build_timeout_sec = 1800 }
+allow_internet = true               # [environment] in rv's template
+
+[metadata]
+pipeline = "repotranslate"          # in task.toml and tests/config.json (repotranslate/pipeline-task-type)
+task_type = "repository_translation"
+required = ["language_pair", "direction", "difficulty_band", "target_language"]   # task.toml [metadata]
+example_language_pair = "python-to-rust"
+
+[tests]
+format = "translation-build"        # the translation is built and graded by F2P/P2P test ids
+config = "tests/config.json"
+config_required = ["language_pair", "direction", "difficulty_band", "build_cmd", "test_cmd", "repo.repo_dir",
+                   "target.language", "target.repo_dir", "target.crate_name | module_name | package_name"]
+source_dir = "/source"              # the source repo, read-only to the agent
+target_dir = "/target"              # starts empty; the agent writes the translation here
+log_parser = "parse_log_cargo"      # the template's default
+hidden_tests = "tests/test_patch.diff, applied to /target at verify time"
+oracle = "solve.sh puts the reference translation in /target; it must score 1.0"
+forbidden_build_flags = ["--offline", "--frozen", "CARGO_NET_OFFLINE", "GONOSUMDB=off", "GOPROXY=off"]
+verifier = { timeout_sec = 1800 }
+
+[instruction]
+written_by = "human"                # GUESS: as SWE Multimodal; rv's AGENTS.md leaves the prompt to the author
+style = "the scope of the translation and how faithful it must be, not how to do it"
+must_not_mention = ["the golden translation", "the hidden tests", "any path under tests/"]
+anti_cheat_footer = true            # rv check instruction-has-anti-cheat-note
+
+[checks]
+rv_realm = "repotranslate"
+# Not a seaworthy realm: `rv check` runs rv's static rules and checks; `rv probe` runs the four default probes.
+blocking_probes = []                # GUESS: rv's probes are advisory; Helix's blocking probes are unknown
+advisory_probes = ["gameability", "altsolve", "alignment", "leakage"]
+
+# Ids exactly as `rv check --json` reports them (rv 0.0.155). rules: rv's static rules, severity per result.
+[checks.rv]
+rules = [
+  "metadata_environment_id_matches_realm", "task_name_matches_realm", "task_has_single_micro1_author",
+  "instruction_non_empty", "authoring_artifacts_not_llm_sus", "solve_sh_has_shebang", "test_sh_has_shebang",
+  "dockerfile_has_from", "dockerfile_no_latest_base_tag", "dockerfile_opencode_pinned",
+  "dockerfile_no_solve_sh_copy", "dockerfile_no_hidden_test_copy", "dockerfile_no_pinned_apt_dependencies",
+  "no_bloat_directories", "test_sh_reward_json_uses_reward_field", "scripts_are_executable",
+  "no_runtime_package_install", "dockerfile_no_entrypoint_cmd", "f2p_non_empty", "log_parser_callable_exists",
+  "instance_id_matches_task_name", "config_has_no_placeholder_strings", "test_cmd_runs_whole_files",
+]
+checks = [
+  "task-id-is-realm-id", "instruction-has-anti-cheat-note", "verifier-deps-on-login-shell-path",
+  "compose-llm-services-reach-netleash", "agent-service-keeps-privilege-transitions",
+  "daytona-sandbox-resources-within-caps", "dockerfile-pins-nproc-before-jobs", "repotranslate/pipeline-task-type",
+  "repotranslate/source-target-metadata-present", "repotranslate/source-target-paths-absolute",
+  "repotranslate/no-placeholders", "repotranslate/no-offline-build-flags",
+]
+judges = [
+  "repotranslate/verifiable", "repotranslate/well-specified", "repotranslate/solvable",
+  "repotranslate/outcome-verified",
+]
+dynamic = []
+probes = ["gameability", "altsolve", "alignment", "leakage"]
+
+[oracle]
+runs = 1
+executor = "docker"                 # rv oracle locally; Harbor on Daytona also works (no GPU needed)
+
+# GUESS: this kind's model lists are unknown; these are SWE Multimodal's.
+[evaluate.models]
+opus = { harness = "claude-code", model = "anthropic/claude-opus-5-5" }
+haiku = { harness = "claude-code", model = "anthropic/claude-haiku-5-5" }
+luna = { harness = "codex", model = "openai/gpt-6-luna" }
+
+# GUESS: SWE Multimodal's frontier x4 and cheap x4; this pipeline's own stages may differ. No media, so no no-media stage.
+[[evaluate.stages]]
+name = "frontier"
+models = ["opus"]
+attempts = 4
+
+[[evaluate.stages]]
+name = "cheap"
+models = ["haiku", "luna"]
+attempts = 4
+
+[decide]
+tiers = ["READY", "TOO_HARD", "TOO_EASY"]
+target = "READY"
+# GUESS: SWE Multimodal's screening target (frontier passes 1-2 of 4).
+rules = [
+  { when = "frontier.passes == 0", tier = "TOO_HARD" },
+  { when = "frontier.passes > 2", tier = "TOO_EASY" },
+  { when = "true", tier = "READY" },
+]
+
+[human]
+# GUESS: copied from SWE Multimodal; Helix's human-only items for this pipeline are unknown.
+only = ["instruction.md", "metadata.reasoning.*", "rollout_analysis", "review_feedback"]
+ai_drafts = false
+study_drafts = true                 # plan section 6: drafts only outside the task folder, never uploaded
+study_dir = "~/helix-work/{task}/study"
+study_label = "Study draft, not for submission"
+study_items = ["task_explainer", "instruction.md", "rollout_analysis"]
+submit_requires = ["instruction.md"]   # GUESS: plus any other human-only answers
+
+# Platform writes act under someone's Helix account, so each waits for the user's approval (plan section 6).
+[human.actions]
+claim = "approve"
+upload = "approve"
+submit = "approve"
+author = "approve"
+run_eval = "approve"
+dispute = "human"
+message_agent = "human"
+download = "auto"
+checks = "auto"
+eval_results = "auto"
+feedback = "auto"
+list_ideas = "auto"

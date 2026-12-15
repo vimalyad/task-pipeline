@@ -1,0 +1,16 @@
+{
+  "args": [
+    "task-1"
+  ],
+  "capability": "status",
+  "command": [],
+  "expect": {
+    "local_changes": 0,
+    "task_ref": "task-1",
+    "uploaded": false
+  },
+  "kwargs": {},
+  "note": "FakeConnector has no transport and status takes no scripted answer, so raw is empty.",
+  "raw": {},
+  "returncode": 0
+}

@@ -1,0 +1,56 @@
+{
+  "args": [
+    "task-1"
+  ],
+  "capability": "checks",
+  "command": [],
+  "expect": [
+    {
+      "blocking": true,
+      "message": "",
+      "name": "oracle",
+      "source": "fake",
+      "status": "passed"
+    },
+    {
+      "blocking": true,
+      "message": "solved without the media",
+      "name": "media-ablation",
+      "source": "fake",
+      "status": "failed"
+    },
+    {
+      "blocking": false,
+      "message": "",
+      "name": "leakage",
+      "source": "fake",
+      "status": "skipped"
+    }
+  ],
+  "kwargs": {},
+  "note": "FakeConnector has no transport: raw is the scripted answer it is built with, in normalised form.",
+  "raw": [
+    {
+      "blocking": true,
+      "message": "",
+      "name": "oracle",
+      "source": "fake",
+      "status": "passed"
+    },
+    {
+      "blocking": true,
+      "message": "solved without the media",
+      "name": "media-ablation",
+      "source": "fake",
+      "status": "failed"
+    },
+    {
+      "blocking": false,
+      "message": "",
+      "name": "leakage",
+      "source": "fake",
+      "status": "skipped"
+    }
+  ],
+  "returncode": 0
+}
