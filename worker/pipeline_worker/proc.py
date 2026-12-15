@@ -147,7 +147,7 @@ def reap_stale(delete_sandboxes=None) -> list[dict]:
             kill_group(pid, priv=bool(j.get("priv")))
         if j.get("job") and delete_sandboxes and j.get("kind") == "harbor":
             try:
-                j["sandboxes_deleted"] = delete_sandboxes(j["job"])
+                j["sandbox_cleanup"] = delete_sandboxes(j["job"])   # deleted / gone / pending / failed sandbox ids
             except Exception as e:
                 j["sandboxes_error"] = str(e)
         out.append(j)
