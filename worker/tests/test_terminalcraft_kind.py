@@ -129,4 +129,8 @@ def test_running_code_is_not_rewired():
     pkg = ROOT / "worker" / "pipeline_worker"
     assert "return await validation.validate_version(inp)" in (pkg / "activities.py").read_text()
     for f in pkg.glob("*.py"):
-        assert not re.search(r"^\s*(from \.(kinds|platforms)\b|import pipeline_worker\.(kinds|platforms))", f.read_text(), re.M), f
+        text = f.read_text()
+        if f.name == "desk.py":  # the desk is built on the platform contracts; the TerminalCraft path never imports it
+            continue
+        assert not re.search(r"^\s*(from \.(kinds|platforms)\b|import pipeline_worker\.(kinds|platforms))", text, re.M), f
+        assert not re.search(r"^\s*(from \.desk\b|from \. import (.*\b)?desk\b|import pipeline_worker\.desk\b)", text, re.M), f

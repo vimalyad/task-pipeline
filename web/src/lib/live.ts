@@ -125,6 +125,9 @@ function route(ev: Row) {
   if (fam && (t === "settings.changed" || t === "family.stage_settings")) invalidate(keys.taskStages(fam));
   // Every other event about a task (holds, packages, test runs, ...) also belongs on its timeline.
   if (fam) invalidate(keys.events(fam));
+  // The desk reads holds, instruction gates, review points and swe holds live, so those events refresh it too.
+  if (t.startsWith("desk.") || t.startsWith("swe.build.") || t.startsWith("instruction.") || t === "micro1.point" || ["family.hold", "family.released", "family.final", "family.continued", "family.stage"].includes(t))
+    invalidate(keys.desk);
   if (t.startsWith("queue.")) invalidate(keys.queueAll, ...(t === "queue.started" ? [keys.families] : []));
   if (t.startsWith("research.") || t.startsWith("proposal.")) invalidate(keys.research, ...(t === "proposal.approved" ? [keys.queueAll] : []));
   if (t === "settings.changed") invalidate(keys.meta, keys.queueAll, keys.research, keys.stages);

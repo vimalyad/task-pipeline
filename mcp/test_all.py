@@ -38,12 +38,12 @@ READ_TOOLS = {"overview", "list_tasks", "get_task", "get_timeline", "list_packag
               "micro1_status", "list_agent_runs", "get_agent_transcript", "get_trial_detail", "list_version_files",
               "read_version_file", "file_history", "package_download_url",
               "claude_limit_status", "queue_intake_status", "health_status",
-              "list_lessons", "lesson_repeats", "tier_calibration", "hard_candidates"}
+              "list_lessons", "lesson_repeats", "tier_calibration", "hard_candidates", "list_desk"}
 GUARDED = {"global_resume", "resume_task", "release_hold", "start_now", "set_licence_confirmed", "set_max_active",
            "update_stage_settings", "submit_research", "comment_proposal", "mark_all_notifications_read",
            "accept_task", "drop_task", "micro1_parse", "micro1_queue_rework", "edit_version_file", "stage_action",
            "override_tier", "set_task_stage_settings", "set_claude_limit", "set_queue_intake",
-           "approve_lesson", "reject_lesson", "finalize_package"}
+           "approve_lesson", "reject_lesson", "finalize_package", "resolve_desk_item"}
 WRITE = {"add_to_queue", "move_queue_item", "remove_queue_item", "approve_proposal", "reject_proposal", "pause_task",
          "send_feedback", "steer_task", "mark_notification_read", "set_author", "global_pause",
          "micro1_add_submission", "micro1_set_results", "micro1_add_point", "micro1_update_point", "micro1_set_outcome"}
@@ -436,6 +436,24 @@ async def run(cl: Client):
 
     fp = await cl.call("finalize_package", {"task_id": "phase-record-audit-before-re-phasing-4cc6e31a"})
     check("finalize_package without confirm is a dry run", fp.get("dry_run") is True, str(fp)[:200])
+
+    # desk: a read, and dry runs that must change nothing (approving is a record only, and still guarded)
+    ld = await cl.call("list_desk", {"status": "all", "limit": 5})
+    check("list_desk", isinstance(ld.get("counts"), dict) and "content" in ld, str(ld.get("counts"))[:200])
+    bad_desk = await cl.call("resolve_desk_item", {"id": "not-an-id", "status": "done"})
+    check("resolve_desk_item refuses a malformed id", "error" in bad_desk and not bad_desk.get("dry_run"), str(bad_desk)[:120])
+    derived = await cl.call("resolve_desk_item", {"id": "hold:no-such-task:error", "status": "done"})
+    check("resolve_desk_item refuses derived items", "error" in derived and not derived.get("dry_run"), str(derived)[:120])
+    stored = next((x for x in (ld.get("content") or []) if not x.get("derived")), None)
+    if stored:
+        before = (await cl.call("list_desk", {"status": "all", "limit": 500})).get("counts")
+        d5 = await cl.call("resolve_desk_item", {"id": stored["id"], "status": "dismissed"})
+        after = (await cl.call("list_desk", {"status": "all", "limit": 500})).get("counts")
+        check("resolve_desk_item without confirm is a dry run and changes nothing",
+              d5.get("dry_run") and before == after, f"{stored['id']}: {before} -> {after}")
+    else:
+        d5 = await cl.call("resolve_desk_item", {"id": "00000000-0000-4000-8000-000000000000", "status": "done"})
+        check("resolve_desk_item dry run (no stored item yet)", "error" in d5 or d5.get("dry_run"), str(d5)[:160])
 
     o2 = await cl.call("overview")
     check("global pause unchanged by this test", o2.get("global_paused") == paused0,
