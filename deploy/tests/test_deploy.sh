@@ -60,6 +60,7 @@ eq "$(cat "$W/mounted")" blue "mounted colour"
 eq "$(git -C "$DEPLOY_ROOT/blue" rev-parse HEAD)" "$C4" "blue at origin/main"
 eq "$(git -C "$DEPLOY_ROOT/green" rev-parse HEAD)" "$C4" "green cloned and checked out"
 check "blue has a release marker" grep -q "^commit=$C4$" "$DEPLOY_ROOT/blue/.release"
+check "blue slot files stay writable after init" test -w "$DEPLOY_ROOT/blue/app.txt"
 check "blue release names the pull request" grep -q "^pr=4$" "$DEPLOY_ROOT/blue/.release"
 check "green has no release marker" test ! -e "$DEPLOY_ROOT/green/.release"
 check "blue has an empty data mount point" test -d "$DEPLOY_ROOT/blue/data"
@@ -181,6 +182,7 @@ has "$OUT" "outside" "reason"
 # ----------------------------------------------------------------------------------------------------------- deploy
 t "deploy switches to the idle colour"
 init_at C2
+chmod -R a-w "$DEPLOY_ROOT/green/worker"
 mark_calls
 run_deploy deploy
 eq "$RC" 0 "exit code ($(tail -n 3 <<<"$OUT"))"
@@ -201,7 +203,8 @@ hasnt "$c" "pipeline-temporal" "Temporal keeps running"
 hasnt "$c" "pipeline-tunnel" "tunnel untouched"
 check "history line" grep -q "\"action\":\"deploy\",\"from\":\"blue\",\"to\":\"green\",\"commit\":\"$C4\",\"pr\":4,\"actor\":\"tester\",\"result\":\"ok\"" \
   "$W/pipeline-data/deploy/history.jsonl"
-check "the live tree is read-only" test ! -w "$DEPLOY_ROOT/green/app.txt"
+check "green slot files stay writable after deploy" test -w "$DEPLOY_ROOT/green/app.txt"
+check "prepare restores write access in an old slot" test -w "$DEPLOY_ROOT/green/worker/main.py"
 eq "$(git -C "$DEPLOY_ROOT/green" status --porcelain)" "" "the marker, data and build output are not changes"
 guard_clean
 
@@ -371,13 +374,11 @@ eq "$(live_is)" green "still green"
 t "rollback refuses when the idle slot was changed by hand"
 init_at C2
 run_deploy deploy
-chmod u+w "$DEPLOY_ROOT/blue/app.txt"
 echo "edited" >>"$DEPLOY_ROOT/blue/app.txt"
 run_deploy rollback
 eq "$RC" 1 "exit code (edited)"
 has "$OUT" "differs from its commit" "reason (edited)"
 git -C "$DEPLOY_ROOT/blue" checkout -q -- app.txt
-chmod u+w "$DEPLOY_ROOT/blue/api" "$DEPLOY_ROOT/blue/api/target"
 rm -f "$DEPLOY_ROOT/blue/api/target/pipeline-api.jar"
 run_deploy rollback
 eq "$RC" 1 "exit code (missing build)"
