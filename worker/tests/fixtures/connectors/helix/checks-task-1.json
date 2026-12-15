@@ -1,0 +1,222 @@
+{
+  "args": [
+    "task-1"
+  ],
+  "capability": "checks",
+  "command": [
+    "helix",
+    "task",
+    "checks",
+    "list",
+    "task-1",
+    "--stage",
+    "all",
+    "--output",
+    "json"
+  ],
+  "expect": [
+    {
+      "blocking": true,
+      "message": "Synthetic pass.",
+      "name": "Oracle/Oracle",
+      "source": "helix",
+      "status": "passed"
+    },
+    {
+      "blocking": true,
+      "message": "Synthetic pass.",
+      "name": "Group A/Check one",
+      "source": "helix",
+      "status": "passed"
+    },
+    {
+      "blocking": true,
+      "message": "Synthetic pass.",
+      "name": "Group A/Check two",
+      "source": "helix",
+      "status": "passed"
+    },
+    {
+      "blocking": true,
+      "message": "Synthetic failure.",
+      "name": "Group B/Check three",
+      "source": "helix",
+      "status": "failed"
+    },
+    {
+      "blocking": true,
+      "message": "Synthetic skip.",
+      "name": "Group B/Check four",
+      "source": "helix",
+      "status": "skipped"
+    },
+    {
+      "blocking": false,
+      "message": "Synthetic wait.",
+      "name": "Probes/Gameability",
+      "source": "helix",
+      "status": "blocked"
+    },
+    {
+      "blocking": false,
+      "message": "Synthetic wait.",
+      "name": "Probes/Altsolve",
+      "source": "helix",
+      "status": "blocked"
+    },
+    {
+      "blocking": false,
+      "message": "Synthetic wait.",
+      "name": "Probes/Leakage",
+      "source": "helix",
+      "status": "blocked"
+    },
+    {
+      "blocking": true,
+      "message": "Synthetic wait.",
+      "name": "Probes/Ablation",
+      "source": "helix",
+      "status": "blocked"
+    }
+  ],
+  "kwargs": {},
+  "note": "Made from the synthetic CLI replies in tests/fixtures/helix (the envelopes HelixConnector parses), not captured from the CLI. Replace it with a real read-only recording when the connector command changes.",
+  "raw": {
+    "code": "OK",
+    "data": {
+      "runs": [
+        {
+          "check_run_id": "00000000-0000-0000-0000-000000000003",
+          "checks": [
+            {
+              "attempts": [
+                {
+                  "attempt_number": 1,
+                  "evaluation_stage": null,
+                  "evidence_complete": true,
+                  "execution_finished": true,
+                  "outcome": "scored_success",
+                  "run_id": "00000000-0000-0000-0000-000000000041",
+                  "run_number": 1
+                }
+              ],
+              "check_id": "00000000-0000-0000-0000-000000000011",
+              "check_name": "Oracle",
+              "check_number": 1,
+              "diagnostic": "Synthetic pass.",
+              "group_check_number": 1,
+              "group_name": "Oracle",
+              "group_number": 1,
+              "stage": "oracle",
+              "state": "passed"
+            },
+            {
+              "attempts": [],
+              "check_id": "00000000-0000-0000-0000-000000000012",
+              "check_name": "Check one",
+              "check_number": 2,
+              "diagnostic": "Synthetic pass.",
+              "group_check_number": 1,
+              "group_name": "Group A",
+              "group_number": 2,
+              "stage": "checks",
+              "state": "passed"
+            },
+            {
+              "attempts": [],
+              "check_id": "00000000-0000-0000-0000-000000000013",
+              "check_name": "Check two",
+              "check_number": 3,
+              "diagnostic": "Synthetic pass.",
+              "group_check_number": 1,
+              "group_name": "Group A",
+              "group_number": 3,
+              "stage": "checks",
+              "state": "passed"
+            },
+            {
+              "attempts": [],
+              "check_id": "00000000-0000-0000-0000-000000000014",
+              "check_name": "Check three",
+              "check_number": 4,
+              "diagnostic": "Synthetic failure.",
+              "group_check_number": 1,
+              "group_name": "Group B",
+              "group_number": 4,
+              "stage": "checks",
+              "state": "failed"
+            },
+            {
+              "attempts": [],
+              "check_id": "00000000-0000-0000-0000-000000000015",
+              "check_name": "Check four",
+              "check_number": 5,
+              "diagnostic": "Synthetic skip.",
+              "group_check_number": 1,
+              "group_name": "Group B",
+              "group_number": 5,
+              "stage": "checks",
+              "state": "skipped"
+            },
+            {
+              "attempts": [],
+              "check_id": "00000000-0000-0000-0000-000000000016",
+              "check_name": "Gameability",
+              "check_number": 6,
+              "diagnostic": "Synthetic wait.",
+              "group_check_number": 1,
+              "group_name": "Probes",
+              "group_number": 6,
+              "stage": "checks",
+              "state": "blocked"
+            },
+            {
+              "attempts": [],
+              "check_id": "00000000-0000-0000-0000-000000000017",
+              "check_name": "Altsolve",
+              "check_number": 7,
+              "diagnostic": "Synthetic wait.",
+              "group_check_number": 1,
+              "group_name": "Probes",
+              "group_number": 7,
+              "stage": "checks",
+              "state": "blocked"
+            },
+            {
+              "attempts": [],
+              "check_id": "00000000-0000-0000-0000-000000000018",
+              "check_name": "Leakage",
+              "check_number": 8,
+              "diagnostic": "Synthetic wait.",
+              "group_check_number": 1,
+              "group_name": "Probes",
+              "group_number": 8,
+              "stage": "checks",
+              "state": "blocked"
+            },
+            {
+              "attempts": [],
+              "check_id": "00000000-0000-0000-0000-000000000019",
+              "check_name": "Ablation",
+              "check_number": 9,
+              "diagnostic": "Synthetic wait.",
+              "group_check_number": 1,
+              "group_name": "Probes",
+              "group_number": 9,
+              "stage": "checks",
+              "state": "blocked"
+            }
+          ],
+          "state": "finished",
+          "task_version_id": "00000000-0000-0000-0000-000000000004"
+        }
+      ],
+      "schema": 1,
+      "stage": "all",
+      "task_version_id": "00000000-0000-0000-0000-000000000004"
+    },
+    "message": "synthetic check results",
+    "ok": true
+  },
+  "returncode": 0
+}
