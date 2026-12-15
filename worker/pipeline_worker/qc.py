@@ -1,8 +1,10 @@
-"""QC review: a strict Micro1 TerminalCraft review of one task package by Codex on BetterRate.
+"""QC review: a strict Micro1 TerminalCraft review of one task package by `codex` on BetterRate, or by the `claude` CLI through the
+gateway when [stages.qc] has engine "claude" and provider "gateway" (never the subscription).
 
-The package is copied to a scratch folder (Codex runs there with --sandbox workspace-write, so it can probe the
-verifier without touching the real version). The reviewer ends with one JSON report, which is parsed, stored
-write-once under data/store/qc/, and (in the activity) emitted as qc.completed plus one finding per problem.
+The package is copied to a scratch folder (the reviewer runs there, so it can probe the verifier without touching the real
+version; `codex` with --sandbox workspace-write, the `claude` CLI without its web tools). The reviewer ends with one JSON report,
+which is parsed, stored write-once under data/store/qc/, and (in the activity) emitted as qc.completed plus one finding per
+problem. A gateway review that the gateway did not serve moves on to the stage's next engine (a `codex` fallback).
 
 Standalone use, no events: python -m pipeline_worker.qc <task_dir> <out.json>
 """
@@ -19,8 +21,8 @@ from pathlib import Path
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
-from .config import DATA, REFLIB, SECRETS, STORE, UV, dryrun_cfg, settings, stage_cfg
-from . import agents, db, proc, sandbox
+from .config import DATA, GATEWAY, REFLIB, SECRETS, STORE, UV, dryrun_cfg, engine_chain, settings, stage_cfg
+from . import agents, db, gateway, proc, sandbox
 
 AREAS = ["prompt_quality", "inputs", "verifier", "realism", "scope_fairness", "task_toml", "leakage_gameability", "authorship",
          "data_sourcing"]
@@ -286,16 +288,23 @@ async def _run_codex(cmd: list[str], cwd: Path, env: dict, out_path: Path, timeo
 
 
 def _messages(text: str) -> list[str]:
-    """Agent message texts from a Codex JSONL stream, in order."""
+    """Agent message texts from a `codex` JSONL stream or a `claude` CLI stream-json transcript, in order."""
     out = []
     for line in text.splitlines():
         try:
             o = json.loads(line)
         except Exception:
             continue
+        if not isinstance(o, dict):
+            continue
         it = o.get("item") or {}
         if o.get("type") == "item.completed" and it.get("type") in ("agent_message", "assistant_message") and it.get("text"):
             out.append(str(it["text"]))
+        if o.get("type") == "assistant":
+            content = (o.get("message") or {}).get("content") or []
+            texts = [str(b.get("text")) for b in content if isinstance(b, dict) and b.get("type") == "text" and b.get("text")]
+            if texts:
+                out.append("\n".join(texts))
     return out
 
 
@@ -737,69 +746,165 @@ def counts(report: dict) -> dict:
             "concern_areas": sum(1 for a in areas.values() if a.get("verdict") == "CONCERN")}
 
 
+def qc_chain(sc: dict, cfg: dict | None = None) -> list[tuple[str, str, str]]:
+    """The reviewers to try, in order: `codex` on BetterRate, or the `claude` CLI through the gateway (never the subscription)."""
+    cfg = cfg or qc_settings()
+    chain = [c for c in engine_chain(sc) if c[0] == "codex" or (c[0] == "claude" and c[2] == GATEWAY)]
+    if chain and chain[0][0] == "codex" and not sc.get("model"):
+        chain[0] = ("codex", cfg["model"], "")
+    return chain or [("codex", sc.get("model") if sc.get("engine") == "codex" and sc.get("model") else cfg["model"], "")]
+
+
+CLAUDE_QC_ARGS = ["--disallowedTools", "WebFetch", "WebSearch"]   # the review works offline, like `codex` workspace-write
+
+
+def attempt_path(transcript: Path, engine: str, provider: str = "") -> Path:
+    """The transcript of one reviewer attempt: <stem>-codex.jsonl, or <stem>-claude-gateway.jsonl."""
+    t = Path(transcript)
+    tag = f"{engine}{'-gateway' if provider == GATEWAY else ''}"
+    if t.name.endswith("-codex.jsonl"):
+        return t.with_name(t.name[:-len("-codex.jsonl")] + f"-{tag}.jsonl")
+    return t if engine == "codex" else t.with_name(f"{t.stem}-{tag}.jsonl")
+
+
 async def review(task_path: Path, phase: str, transcript: Path, scratch_name: str, ctx: dict | None = None,
                  family_id: str | None = None) -> dict:
-    """Copy, run Codex, parse. Returns {report, transcript, model, usd, tokens_in, tokens_out, rc, timed_out, engine_error}."""
+    """Copy, run the reviewer, parse. Returns {report, transcript, engine, provider, model, usd, billed, tokens_in, tokens_out,
+    rc, timed_out, engine_error, error_text}."""
     cfg = qc_settings()
-    sc = stage_cfg("qc", ctx)            # BetterRate only: engine codex, no Claude fallback
-    model = sc.get("model") or cfg["model"]
+    sc = stage_cfg("qc", ctx)            # never the subscription: `codex` on BetterRate, or `claude` through the gateway
     cfg["timeout_min"] = float(sc.get("timeout_min") or cfg["timeout_min"])
     task_path = Path(task_path).resolve()
     if not (task_path / "instruction.md").exists() and not (task_path / "task.toml").exists():
         raise ApplicationError(f"{task_path} is not a task folder", type="QcBadInput", non_retryable=True)
     pybin = ensure_python()
-    if sandbox.required():
-        return await _review_sandboxed(task_path, phase, transcript, scratch_name, cfg, sc, model, family_id)
-    scratch = copy_task(task_path, SCRATCH / scratch_name / "task")
-    env = dict(os.environ)
-    env["HOME"] = "/home/coder"
-    env["PATH"] = f"{pybin}:/opt/pipeline-tools/node/bin:/home/coder/.npm-global/bin:/home/coder/.local/bin:" + env.get("PATH", "/usr/bin:/bin")
-    env["OPENAI_API_KEY"] = SECRETS.get("OPENAI_API_KEY", "")
-    if SECRETS.get("OPENAI_BASE_URL"):
-        env["OPENAI_BASE_URL"] = SECRETS["OPENAI_BASE_URL"]
-    env.pop("VIRTUAL_ENV", None)
+    chain = qc_chain(sc, cfg)
+    res, skipped = None, []
+    for k, (engine, model, prov) in enumerate(chain):
+        more = k + 1 < len(chain)
+        if prov == GATEWAY and not gateway.configured():
+            skipped.append({"engine": engine, "provider": prov, "why": f"gateway not configured ({gateway.env_file()})"})
+            continue
+        res = await _attempt(engine, model, prov, task_path, phase, attempt_path(transcript, engine, prov),
+                             f"{scratch_name}-{k}" if k else scratch_name, cfg, sc, family_id, pybin)
+        res["skipped"] = list(skipped)
+        if res.get("gateway_error") and more:
+            skipped.append({"engine": engine, "provider": prov, "why": f"gateway {res['gateway_error']}",
+                            "transcript": res["transcript"]})
+            continue
+        return res
+    if res is not None:
+        return res
+    why = "; ".join(x["why"] for x in skipped) or "no reviewer configured"
+    report = normalise(None, task_path, why, "unparsed")
+    report.update({"phase": phase, "model": None, "task_path": str(task_path), "transcript": None, "duration_s": 0,
+                   "timed_out": False, "usd": 0.0})
+    return {"report": report, "transcript": None, "engine": chain[0][0], "provider": chain[0][2] or None, "model": chain[0][1],
+            "usd": 0.0, "billed": False, "tokens_in": 0, "tokens_out": 0, "rc": -1, "timed_out": False, "engine_error": True,
+            "error_text": why, "gateway_error": "unavailable", "skipped": skipped}
+
+
+def _prompt(scratch: str, task_path: Path, cfg: dict, family_id: str | None, phase: str) -> tuple[str, list, int]:
     prompt = PROMPT.format(scratch=scratch, minutes=int(cfg["timeout_min"] * 0.8), schema=SCHEMA, reflib=REFLIB)
     prompt += pre_gate_note(task_path)
     prompt += human_only_note()
     extra, lesson_ids, nrounds = qc_extras(family_id, phase)
-    prompt += extra
-    cmd = ["/home/coder/.npm-global/bin/codex", "exec", "--json", "--model", model]
+    return prompt + extra, lesson_ids, nrounds
+
+
+def _codex_argv(binary: str, model: str, sc: dict, workdir: str) -> list[str]:
+    cmd = [binary, "exec", "--json", "--model", model]
     if sc.get("effort"):
         cmd += ["-c", f"model_reasoning_effort={sc['effort']}"]
-    cmd += ["--sandbox", "workspace-write", "--skip-git-repo-check", "-C", str(scratch), "-"]
-    agents.save_prompt(Path(transcript), prompt, role="qc", phase=phase, engine="codex", model=model, family_id=family_id)
+    return cmd + ["--sandbox", "workspace-write", "--skip-git-repo-check", "-C", workdir, "-"]
+
+
+async def _attempt(engine: str, model: str, prov: str, task_path: Path, phase: str, transcript: Path, scratch_name: str,
+                   cfg: dict, sc: dict, family_id: str | None, pybin: Path) -> dict:
+    """One reviewer run. G40: in the sandbox as taskbot on a scratch copy at /work/task, with the reference library read only,
+    the QC Python and only this engine's credential (the BetterRate key, or the gateway's URL and token for this run)."""
+    timeout_s = min(cfg["timeout_min"] * 60, proc.deadline_s(300))
+    sandboxed = sandbox.required()
     t0 = time.time()
-    pf = agents.host_prompt_file(prompt)
-    try:
-        rc, timed_out = await _run_codex(agents.stdin_wrap(cmd, pf), scratch, env, transcript,
-                                         min(cfg["timeout_min"] * 60, proc.deadline_s(300)), family_id)
-    finally:
-        pf.unlink(missing_ok=True)
-    text = transcript.read_text(errors="replace")
-    result_text, _, tin, tout, is_error = agents._summarise("codex", text)
-    pin, pout = agents._price(model)
-    usd = tin / 1e6 * pin + tout / 1e6 * pout
-    msgs = _messages(text)
-    raw, route = None, "unparsed"
-    if msgs:
-        raw = extract_report(msgs[-1])
-        route = "last_message"
-    if raw is None and msgs:
-        raw = extract_report("\n".join(msgs))
-        route = "all_messages"
-    if raw is None:
-        raw = extract_report(text.replace('\\"', '"').replace("\\n", "\n"))
-        route = "full_transcript"
-    report = normalise(raw, scratch, msgs[-1] if msgs else (result_text or text[-20000:]), route if raw else "unparsed")
-    if report["recommendation"] != "UNPARSED":
-        apply_datasource_check(report, task_path)
+    if sandboxed:
+        run = sandbox.Run("qc", family_id or "standalone", phase if engine == "codex" else f"{phase}-{engine}")
+        try:
+            run.add_rw(task_path, "/work/task", sync=False)
+            run.add_library()
+            run.add_tools()
+            prompt, lesson_ids, nrounds = _prompt("/work/task", task_path, cfg, family_id, phase)
+            if engine == "claude":
+                run.setup_claude()
+                argv = agents.claude_argv("/opt/sbx/bin/claude", model, sc.get("effort"), CLAUDE_QC_ARGS)
+                secrets, plain = agents.claude_env(prov)
+            else:
+                key = run.setup_codex()
+                argv = _codex_argv(agents.CODEX_BIN, model, sc, "/work/task")
+                secrets, plain = {key: SECRETS.get(key) or SECRETS.get("OPENAI_API_KEY", "")}, {}
+            cmd = agents.stdin_wrap(argv, agents.sandbox_prompt(run, prompt))
+            agents.save_prompt(Path(transcript), prompt, role="qc", phase=phase, engine=engine, model=model, family_id=family_id,
+                               sandboxed=True, provider=prov or None)
+            rc, timed_out = await run.run(cmd, cwd="/work/task", out_path=Path(transcript), kind="qc", family_id=family_id,
+                                          timeout_s=timeout_s, open_mode="xb", env=plain, secrets=secrets,
+                                          path=f"{sandbox.QC_VENV}/bin:" + sandbox.AGENT_PATH)
+        finally:
+            run.cleanup()
+        review_dir = task_path
+    else:
+        scratch = copy_task(task_path, SCRATCH / scratch_name / "task")
+        env = dict(os.environ)
+        env["HOME"] = "/home/coder"
+        env["PATH"] = f"{pybin}:/opt/pipeline-tools/node/bin:/home/coder/.npm-global/bin:/home/coder/.local/bin:" + env.get("PATH", "/usr/bin:/bin")
+        env.pop("VIRTUAL_ENV", None)
+        prompt, lesson_ids, nrounds = _prompt(str(scratch), task_path, cfg, family_id, phase)
+        cfgdir = None
+        if engine == "claude":
+            for k in ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", *gateway.RUN_VARS):
+                env.pop(k, None)
+            secrets, plain = agents.claude_env(prov)
+            env.update(secrets)
+            env.update(plain)
+            import tempfile   # a config folder of its own, so the host's `claude` login is never used for this run
+            cfgdir = tempfile.mkdtemp(prefix="pl-claude-gw-")
+            env["CLAUDE_CONFIG_DIR"] = cfgdir
+            argv = agents.claude_argv("/home/coder/.local/bin/claude", model, sc.get("effort"), CLAUDE_QC_ARGS)
+        else:
+            env["OPENAI_API_KEY"] = SECRETS.get("OPENAI_API_KEY", "")
+            if SECRETS.get("OPENAI_BASE_URL"):
+                env["OPENAI_BASE_URL"] = SECRETS["OPENAI_BASE_URL"]
+            argv = _codex_argv("/home/coder/.npm-global/bin/codex", model, sc, str(scratch))
+        agents.save_prompt(Path(transcript), prompt, role="qc", phase=phase, engine=engine, model=model, family_id=family_id,
+                           provider=prov or None)
+        pf = agents.host_prompt_file(prompt)
+        try:
+            rc, timed_out = await _run_codex(agents.stdin_wrap(argv, pf), scratch, env, Path(transcript), timeout_s, family_id)
+        finally:
+            pf.unlink(missing_ok=True)
+            if cfgdir:
+                shutil.rmtree(cfgdir, ignore_errors=True)
+        review_dir = scratch
+    text = Path(transcript).read_text(errors="replace")
+    result_text, cc_usd, tin, tout, is_error = agents._summarise(engine, text)
+    billed = engine == "codex"
+    if billed:
+        pin, pout = agents._price(model)
+        usd = tin / 1e6 * pin + tout / 1e6 * pout
+    else:
+        usd = float(cc_usd or 0) or gateway.cost_usd(model, tin, tout)   # list-price estimate; the gateway is not BetterRate
+    report, _ = _parse_review(text, result_text, review_dir)
+    if not sandboxed:
+        shutil.rmtree(SCRATCH / scratch_name, ignore_errors=True)
     apply_lessons(report, lesson_ids)
-    report.update({"phase": phase, "model": model, "task_path": str(task_path), "transcript": str(transcript),
-                   "duration_s": int(time.time() - t0), "timed_out": timed_out, "usd": round(usd, 6), "history_rounds": nrounds})
-    shutil.rmtree(SCRATCH / scratch_name, ignore_errors=True)
+    report.update({"phase": phase, "model": model, "engine": engine, "provider": prov or None, "task_path": str(task_path),
+                   "transcript": str(transcript), "duration_s": int(time.time() - t0), "timed_out": timed_out,
+                   "usd": round(usd, 6), "sandboxed": sandboxed, "history_rounds": nrounds})
     engine_error = (rc != 0 or is_error) and report["recommendation"] == "UNPARSED" and not timed_out
-    return {"report": report, "transcript": str(transcript), "model": model, "usd": usd, "tokens_in": tin, "tokens_out": tout,
-            "rc": rc, "timed_out": timed_out, "engine_error": engine_error, "error_text": result_text if engine_error else ""}
+    gw_error = None
+    if prov == GATEWAY and engine_error:
+        gw_error = "limited" if agents.LIMIT_RE.search(result_text or "") else ("provider" if agents.gateway_failed(text) else None)
+    return {"report": report, "transcript": str(transcript), "engine": engine, "provider": prov or None, "model": model,
+            "usd": usd, "billed": billed, "tokens_in": tin, "tokens_out": tout, "rc": rc, "timed_out": timed_out,
+            "engine_error": engine_error, "error_text": result_text if engine_error else "", "gateway_error": gw_error}
 
 
 def _parse_review(text: str, result_text: str, task_path: Path) -> tuple[dict, list]:
@@ -820,49 +925,6 @@ def _parse_review(text: str, result_text: str, task_path: Path) -> tuple[dict, l
     return report, msgs
 
 
-async def _review_sandboxed(task_path: Path, phase: str, transcript: Path, scratch_name: str, cfg: dict, sc: dict, model: str,
-                            family_id: str | None) -> dict:
-    """G40: the reviewer runs as taskbot in bubblewrap on a scratch copy at /work/task, with the reference library read only,
-    the QC Python, a generated Codex config and only the BetterRate key. Codex's own workspace-write sandbox nests inside."""
-    run = sandbox.Run("qc", family_id or "standalone", phase)
-    try:
-        run.add_rw(task_path, "/work/task", sync=False)
-        run.add_library()
-        run.add_tools()
-        key = run.setup_codex()
-        prompt = PROMPT.format(scratch="/work/task", minutes=int(cfg["timeout_min"] * 0.8), schema=SCHEMA, reflib=REFLIB)
-        prompt += pre_gate_note(task_path)
-        prompt += human_only_note()
-        extra, lesson_ids, nrounds = qc_extras(family_id, phase)
-        prompt += extra
-        cmd = [agents.CODEX_BIN, "exec", "--json", "--model", model]
-        if sc.get("effort"):
-            cmd += ["-c", f"model_reasoning_effort={sc['effort']}"]
-        cmd += ["--sandbox", "workspace-write", "--skip-git-repo-check", "-C", "/work/task", "-"]
-        cmd = agents.stdin_wrap(cmd, agents.sandbox_prompt(run, prompt))
-        agents.save_prompt(Path(transcript), prompt, role="qc", phase=phase, engine="codex", model=model, family_id=family_id,
-                           sandboxed=True)
-        t0 = time.time()
-        rc, timed_out = await run.run(cmd, cwd="/work/task", out_path=Path(transcript), kind="qc", family_id=family_id,
-                                      timeout_s=min(cfg["timeout_min"] * 60, proc.deadline_s(300)), open_mode="xb",
-                                      secrets={key: SECRETS.get(key) or SECRETS.get("OPENAI_API_KEY", "")},
-                                      path=f"{sandbox.QC_VENV}/bin:" + sandbox.AGENT_PATH)
-    finally:
-        run.cleanup()
-    text = Path(transcript).read_text(errors="replace")
-    result_text, _, tin, tout, is_error = agents._summarise("codex", text)
-    pin, pout = agents._price(model)
-    usd = tin / 1e6 * pin + tout / 1e6 * pout
-    report, _ = _parse_review(text, result_text, task_path)
-    apply_lessons(report, lesson_ids)
-    report.update({"phase": phase, "model": model, "task_path": str(task_path), "transcript": str(transcript),
-                   "duration_s": int(time.time() - t0), "timed_out": timed_out, "usd": round(usd, 6), "sandboxed": True,
-                   "history_rounds": nrounds})
-    engine_error = (rc != 0 or is_error) and report["recommendation"] == "UNPARSED" and not timed_out
-    return {"report": report, "transcript": str(transcript), "model": model, "usd": usd, "tokens_in": tin, "tokens_out": tout,
-            "rc": rc, "timed_out": timed_out, "engine_error": engine_error, "error_text": result_text if engine_error else ""}
-
-
 @activity.defn(name="QcReview")
 async def qc_review(inp: dict) -> dict:
     from .events import emit
@@ -874,20 +936,26 @@ async def qc_review(inp: dict) -> dict:
     ctx = inp.get("ctx") or {}
     from . import instruction
     instruction.guard(fid, v, task_path, ctx)      # K1: QC reads the stored human instruction (or the placeholder before the gate)
-    # G61: reserve before the billed review; a blocked budget is a "budget" hold (never a fallback to Claude)
-    rid = db.reserve(fid, f"agent:qc-{phase}", db.estimate("qc"), ctx)
+    dr = dryrun_cfg(fid, ctx)
+    # G61: reserve before a billed review (a `codex` reviewer on BetterRate, first or as the fallback); a blocked budget is a
+    # "budget" hold (never a fallback to the subscription). A review through the gateway is not BetterRate spend.
+    billed_chain = dr is not None or any(e == "codex" for e, _, _ in qc_chain(stage_cfg("qc", ctx), cfg))
+    rid = db.reserve(fid, f"agent:qc-{phase}", db.estimate("qc"), ctx) if billed_chain else None
     stamp = _stamp()
     transcript = STORE / "agents" / fid / f"qc-v{v}-{phase}-{stamp}-codex.jsonl"
-    dr = dryrun_cfg(fid, ctx)
     try:
         if dr is not None:
             res = await _mock_review(fid, v, task_path, phase, transcript, dr, ctx)
         else:
             res = await review(task_path, phase, transcript, f"{fid}-v{v}-{phase}-{stamp}", ctx, fid)
-            emit("cost.recorded", fid, v, provider="betterrate", model=res["model"], kind=f"agent:qc-{phase}", usd=round(res["usd"], 6),
-                 tokens_in=res["tokens_in"], tokens_out=res["tokens_out"], billed=True)
+            if res.get("transcript"):
+                emit("cost.recorded", fid, v, provider="gateway" if res.get("provider") == GATEWAY else "betterrate",
+                     model=res["model"], kind=f"agent:qc-{phase}", usd=round(res["usd"], 6), tokens_in=res["tokens_in"],
+                     tokens_out=res["tokens_out"], billed=bool(res.get("billed")))
     finally:
-        db.settle(rid, locals().get("res", {}).get("usd", 0.0) if dr is None else 0.0, fid, f"agent:qc-{phase}")
+        if rid:
+            r = locals().get("res", {})
+            db.settle(rid, r.get("usd", 0.0) if dr is None and r.get("billed") else 0.0, fid, f"agent:qc-{phase}")
     if res["engine_error"] and phase != "final":
         # Let Temporal retry; after that the workflow pauses the family with the error (resume retries).
         raise ApplicationError(f"QC reviewer failed (rc {res['rc']}): {res['error_text'][:500]}", type="QcEngineError")
@@ -897,8 +965,8 @@ async def qc_review(inp: dict) -> dict:
     c = counts(report)
     rec = report["recommendation"]
     emit("qc.completed", fid, v, phase=phase, recommendation=rec, counts=c, report_path=str(rpath),
-         transcript=res["transcript"], model=res["model"], engine="codex", mock=dr is not None, usd=round(res["usd"], 6),
-         timed_out=res["timed_out"], report=report)
+         transcript=res["transcript"], model=res["model"], engine=res.get("engine", "codex"), provider=res.get("provider"),
+         mock=dr is not None, usd=round(res["usd"], 6), timed_out=res["timed_out"], report=report)
     log_path = res["transcript"]
     for fx in report["required_fixes"]:
         emit("finding.created", fid, v, source="qc", category=f"qc:{fx['area']}", summary=f"QC required fix: {fx['fix']}"[:500],

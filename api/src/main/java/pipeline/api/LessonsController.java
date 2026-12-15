@@ -100,7 +100,8 @@ public class LessonsController {
     public Map<String, Object> calibration(@RequestParam(required = false) String dryrun) {
         String dry = flag(dryrun) ? "" : " where not coalesce(f.dryrun, false)";
         List<Map<String, Object>> subs = rows("""
-                select s.family_id, f.name, s.attempt, s.version, s.outcome, s.realm_task_id, s.results,
+                select s.family_id, f.name, s.attempt, s.version, s.outcome, s.realm_task_id, s.platform,
+                       coalesce(s.external_id, s.realm_task_id) as external_id, s.results,
                        coalesce(v.tier, f.tier) as our_tier, f.tier_override::text as tier_override, v.counts
                 from micro1_submissions s join families f on f.id = s.family_id
                 left join versions v on v.family_id = s.family_id and v.version = s.version""" + dry
@@ -115,6 +116,7 @@ public class LessonsController {
             Map<String, Object> o = new LinkedHashMap<>();
             o.put("family_id", s.get("family_id")); o.put("name", s.get("name")); o.put("attempt", s.get("attempt"));
             o.put("version", s.get("version")); o.put("realm_task_id", s.get("realm_task_id")); o.put("outcome", s.get("outcome"));
+            o.put("platform", s.get("platform")); o.put("external_id", s.get("external_id"));
             o.put("our_tier", ours); o.put("realm_tier", realm); o.put("realm_runs", runs);
             Object rq = res.get("qc");
             if (rq instanceof Map<?, ?> q && q.get("realism") instanceof Map<?, ?> r) o.put("realm_realism_tier", r.get("tier"));

@@ -1,0 +1,166 @@
+# DRAFT: the Helix "Cloud Dev" task kind, built from rv 0.0.155's devcloud realm. mode = "off": nothing may
+# run it. Its task format comes from rv and its Helix-side rules are copied from helix-swe-multimodal. Every
+# value not read from rv is marked "# GUESS:". SOURCES.md says where each value came from and what stays
+# unknown.
+
+[profile]
+schema_version = 1
+id = "helix-cloud-dev"
+platform = "helix"
+kind = "devcloud"                   # also the rv realm
+connector = "helix"
+mode = "off"
+# GUESS: realm mapping, by name only ("Cloud Dev" vs rv's "Dev Cloud" tasks, devcloud/<id>).
+
+[template]
+source = "rv"                       # GUESS: Helix ships its own, newer template (as it did for SWE Multimodal)
+rv_realm = "devcloud"
+environment_id = "devcloud"
+task_name_prefix = "devcloud/"
+example = "rv/realms/devcloud/examples/cinderrouter-dispatch"   # rv's worked example, the "medium high" bar
+
+[source]
+from = ["helix-seeded-ideas"]       # GUESS: SWE Multimodal seeds ideas; unknown here
+
+[build]
+authoring = "helix-author"          # GUESS: SWE Multimodal's rule that model edits happen only inside `helix task author`
+harness = "claude"
+# rv's devcloud/required-files-are-substantive list
+required_files = ["task.toml", "instruction.md", "reasoning.md", "environment/Dockerfile", "solution/solve.sh",
+                  "tests/test.sh"]
+template_files = ["environment/docker-compose.yaml"]   # in rv's template; the compose checks read it
+managed_files = []                  # rv pins no harness for this realm: the author writes the verifier
+agent = { timeout_sec = 43200, user = "agent" }
+verifier = { timeout_sec = 7200, user = "verifier", environment_mode = "separate" }
+resources = { cpus = 4, memory_mb = 8192, storage_mb = 30720, gpus = 0, build_timeout_sec = 3600 }
+daytona_caps = { cpus = 4, memory_mb = 16384, storage_mb = 30720 }   # rv daytona-sandbox-resources-within-caps
+
+[metadata]
+source = "devcloudbenchmark"
+difficulty = "hard"                 # devcloud/difficulty-is-hard
+version_format = "semver"
+categories = ["compute_and_deployment", "data_and_storage", "identity_and_access", "messaging_and_events",
+              "networking_and_traffic", "observability_and_monitoring", "reliability_and_recovery"]
+
+[environment]
+compose = "environment/docker-compose.yaml"
+rules = [
+  "one compose file, with a main service that runs as a non-root user and is not privileged",
+  "main mounts no Docker socket, nothing outside environment/, and none of reasoning.md, solution/ or tests/",
+  "if main drops ALL capabilities and artifacts are collected from it, it adds DAC_READ_SEARCH back",
+  "every image in environment/ and tests/ Dockerfiles is pinned by @sha256",
+]
+
+[tests]
+format = "custom-verifier"          # the author's tests/test.sh, run in a separate verifier environment
+reward = "tests/test.sh writes /logs/verifier/reward.json {reward, score}, split by capability (see reasoning.md Score)"
+lifecycle = ["deploy", "repair", "repeated deploy", "destroy"]
+rules = [
+  "every behaviour a scored test checks is in instruction.md or a public contract",
+  "tests check outcomes and accept any architecture that meets the contract",
+  "the oracle solves the whole public task without special cases in the verifier",
+]
+
+[instruction]
+written_by = "human"                # devcloud/human-authorship-review judges it
+style = "the full public contract: goal, files and interfaces, the cloud endpoint and tools, deploy/repair/destroy"
+anti_cheat_footer = false           # rv exempts devcloud from instruction-has-anti-cheat-note
+
+[reasoning]
+file = "reasoning.md"
+written_by = "human"                # devcloud/human-authorship-review judges it
+sections = ["Introduction", "Infrastructure Used", "Operational Flows", "Score"]
+
+[checks]
+rv_realm = "devcloud"
+# Not a seaworthy realm: `rv check` runs rv's static rules and checks; `rv probe` runs the four default probes.
+blocking_probes = []                # GUESS: rv's probes are advisory; Helix's blocking probes are unknown
+advisory_probes = ["gameability", "altsolve", "alignment", "leakage"]
+
+# Ids exactly as `rv check --json` reports them (rv 0.0.155). rules: rv's static rules, severity per result.
+[checks.rv]
+rules = [
+  "metadata_environment_id_matches_realm", "task_name_matches_realm", "task_has_single_micro1_author",
+  "instruction_non_empty", "authoring_artifacts_not_llm_sus", "solve_sh_has_shebang", "test_sh_has_shebang",
+  "dockerfile_has_from", "dockerfile_no_latest_base_tag", "dockerfile_opencode_pinned",
+  "dockerfile_no_solve_sh_copy", "dockerfile_no_hidden_test_copy", "dockerfile_no_pinned_apt_dependencies",
+  "no_bloat_directories", "test_sh_reward_json_uses_reward_field", "scripts_are_executable",
+  "no_runtime_package_install", "dockerfile_no_entrypoint_cmd",
+]
+checks = [
+  "task-id-is-realm-id", "instruction-has-anti-cheat-note", "verifier-deps-on-login-shell-path",
+  "compose-llm-services-reach-netleash", "agent-service-keeps-privilege-transitions",
+  "daytona-sandbox-resources-within-caps", "dockerfile-pins-nproc-before-jobs", "devcloud/task-header-is-complete",
+  "devcloud/metadata-matches-realm", "devcloud/category-is-allowed", "devcloud/difficulty-is-hard",
+  "devcloud/resources-are-sane", "devcloud/verifier-uses-separate-environment",
+  "devcloud/required-files-are-substantive", "devcloud/harness-scripts-are-valid",
+  "devcloud/verifier-writes-harbor-reward", "devcloud/reasoning-has-required-sections",
+  "devcloud/compose-main-is-isolated", "devcloud/compose-main-can-collect-artifacts",
+  "devcloud/environment-images-are-pinned",
+]
+judges = [
+  "devcloud/public-contract-is-fair", "devcloud/tests-verify-outcomes", "devcloud/complexity-is-sufficient",
+  "devcloud/oracle-and-verifier-are-coherent", "devcloud/human-authorship-review",
+]
+dynamic = []
+probes = ["gameability", "altsolve", "alignment", "leakage"]
+
+[oracle]
+runs = 1
+executor = "daytona"                # GUESS: a 4 vCPU / 8 GB compose task; how Helix runs its oracle here is unknown
+
+[evaluate]
+pass_reward = 1.0                   # GUESS: the reward is a weighted score, so what counts as a pass is unknown
+
+# GUESS: this kind's model lists are unknown; these are SWE Multimodal's.
+[evaluate.models]
+opus = { harness = "claude-code", model = "anthropic/claude-opus-5-5" }
+haiku = { harness = "claude-code", model = "anthropic/claude-haiku-5-5" }
+luna = { harness = "codex", model = "openai/gpt-6-luna" }
+
+# GUESS: SWE Multimodal's frontier x4 and cheap x4; this pipeline's own stages may differ. No media, so no no-media stage.
+[[evaluate.stages]]
+name = "frontier"
+models = ["opus"]
+attempts = 4
+
+[[evaluate.stages]]
+name = "cheap"
+models = ["haiku", "luna"]
+attempts = 4
+
+[decide]
+tiers = ["READY", "TOO_HARD", "TOO_EASY"]
+target = "READY"
+# GUESS: SWE Multimodal's screening target (frontier passes 1-2 of 4).
+rules = [
+  { when = "frontier.passes == 0", tier = "TOO_HARD" },
+  { when = "frontier.passes > 2", tier = "TOO_EASY" },
+  { when = "true", tier = "READY" },
+]
+
+[human]
+# rv: instruction.md and reasoning.md are the author's own words (devcloud/human-authorship-review).
+# GUESS: the other human-only items are copied from SWE Multimodal.
+only = ["instruction.md", "reasoning.md", "metadata.reasoning.*", "rollout_analysis", "review_feedback"]
+ai_drafts = false
+study_drafts = true                 # plan section 6: drafts only outside the task folder, never uploaded
+study_dir = "~/helix-work/{task}/study"
+study_label = "Study draft, not for submission"
+study_items = ["task_explainer", "instruction.md", "reasoning.md", "rollout_analysis"]
+submit_requires = ["instruction.md", "reasoning.md"]   # GUESS: plus any other human-only answers
+
+# Platform writes act under someone's Helix account, so each waits for the user's approval (plan section 6).
+[human.actions]
+claim = "approve"
+upload = "approve"
+submit = "approve"
+author = "approve"
+run_eval = "approve"
+dispute = "human"
+message_agent = "human"
+download = "auto"
+checks = "auto"
+eval_results = "auto"
+feedback = "auto"
+list_ideas = "auto"

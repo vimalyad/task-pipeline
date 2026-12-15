@@ -1,0 +1,54 @@
+{
+  "args": [
+    "task-1"
+  ],
+  "capability": "eval_results",
+  "command": [],
+  "expect": [
+    {
+      "attempts": 4,
+      "blocked": 0,
+      "errors": 0,
+      "fails": 3,
+      "model_class": "opus",
+      "passes": 1,
+      "stage": "frontier",
+      "variant": ""
+    },
+    {
+      "attempts": 4,
+      "blocked": 0,
+      "errors": 1,
+      "fails": 3,
+      "model_class": "haiku",
+      "passes": 0,
+      "stage": "cheap",
+      "variant": ""
+    }
+  ],
+  "kwargs": {},
+  "note": "FakeConnector has no transport: raw is the scripted answer it is built with, in normalised form.",
+  "raw": [
+    {
+      "attempts": 4,
+      "blocked": 0,
+      "errors": 0,
+      "fails": 3,
+      "model_class": "opus",
+      "passes": 1,
+      "stage": "frontier",
+      "variant": ""
+    },
+    {
+      "attempts": 4,
+      "blocked": 0,
+      "errors": 1,
+      "fails": 3,
+      "model_class": "haiku",
+      "passes": 0,
+      "stage": "cheap",
+      "variant": ""
+    }
+  ],
+  "returncode": 0
+}

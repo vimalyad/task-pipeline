@@ -1,0 +1,159 @@
+# DRAFT: the Helix "GPU Bench" task kind, built from rv 0.0.155's gpubench realm. mode = "off": nothing may
+# run it. Its task format comes from rv and its Helix-side rules are copied from helix-swe-multimodal. Every
+# value not read from rv is marked "# GUESS:". SOURCES.md says where each value came from and what stays
+# unknown.
+
+[profile]
+schema_version = 1
+id = "helix-gpu-bench"
+platform = "helix"
+kind = "gpubench"                   # also the rv realm
+connector = "helix"
+mode = "off"
+# GUESS: realm mapping, by name; rv names these tasks "gpu-bench/<id>".
+
+[template]
+source = "rv"                       # GUESS: Helix ships its own, newer template (as it did for SWE Multimodal)
+rv_realm = "gpubench"
+environment_id = "gpu-bench"
+task_name_prefix = "gpu-bench/"
+
+[source]
+from = ["helix-seeded-ideas"]       # GUESS: SWE Multimodal seeds ideas; unknown here
+
+[build]
+authoring = "helix-author"          # GUESS: SWE Multimodal's rule that model edits happen only inside `helix task author`
+harness = "claude"
+# rv task_files that do not depend on the backend; the backend's own files are in [build.backend_files]
+required_files = [
+  "task.toml", "instruction.md", "environment/Dockerfile", "solution/solve.sh", "solution/golden", "solution/naive",
+  "tests/test.sh", "tests/bench/grader.py", "tests/bench/cpp/benchkit.h",
+]
+# grader.py and benchkit.h score every gpu-bench task the same way
+managed_files = ["tests/bench/grader.py", "tests/bench/cpp/benchkit.h"]
+# rv regenerates tests/reference/ from solution/ on every `rv check` and leaves it read-only
+generated_files = ["tests/reference/golden/**", "tests/reference/naive/**"]
+backends = ["cuda", "opencl", "vulkan", "webgpu"]   # [metadata].backend: keep one, delete the other three everywhere
+agent_timeout_sec = 3600            # instruction.md states the time limit, N = [agent].timeout_sec
+resources = { cpus = 1, memory_mb = 2048, storage_mb = 2048, gpus = 1, build_timeout_sec = 1800 }
+
+[build.backend_files]
+cuda = ["environment/solution.cuda.h", "solution/golden/solution.cu", "solution/naive/solution.cu", "tests/harness.cu"]
+opencl = ["environment/solution.opencl.h", "solution/golden/solution.opencl.cpp", "solution/naive/solution.opencl.cpp",
+          "tests/harness.opencl.cpp"]
+vulkan = ["environment/solution.vulkan.h", "solution/golden/solution.comp", "solution/golden/solution.vulkan.cpp",
+          "solution/naive/solution.comp", "solution/naive/solution.vulkan.cpp", "tests/harness.vulkan.cpp"]
+webgpu = ["environment/solution.webgpu.h", "solution/golden/solution.webgpu.cpp", "solution/naive/solution.webgpu.cpp",
+          "tests/harness.webgpu.cpp"]
+
+[gpu]
+gpu_types = ["h100", "h200", "rtx-pro-6000", "rtx-4090", "rtx-5090"]   # the only types rv accepts
+template_gpu_type = "rtx-5090"
+driver_env = { NVIDIA_VISIBLE_DEVICES = "all", NVIDIA_DRIVER_CAPABILITIES = "compute,utility,graphics,display,video" }
+single_container = true             # no compose file: Harbor's DinD path has no GPU
+cuda_arch = { h100 = 90, h200 = 90, rtx-4090 = 89, rtx-5090 = 120, rtx-pro-6000 = 120 }
+min_cuda_for_arch = { "120" = "12.8", "90" = "12.0", "89" = "11.8" }
+slow_base_images = ["nvidia/cuda:12.4.1-devel-ubuntu22.04"]   # advisory: often times out pulling on Daytona
+reject_cpu_adapters = true          # vulkan and webgpu harnesses must refuse lavapipe/llvmpipe and wgpu's fallback
+# evals-task has no GPU: our own oracle and pre-screen need GPU sandboxes (Daytona GPU types), not local Docker
+
+[tests]
+format = "gpu-weave"                # build the agent's kernel with the fixed harness, time it against golden and naive
+reward = "0 when the output is wrong; otherwise a speed score from 0 (naive) to 1 (golden), measured live on the same GPU"
+tolerance = "derived from how far golden and naive land from each other; more than 5% apart scores 0 as misconfigured"
+oracle = "golden must reach reward 1.00 after rounding up to 2 decimals (rv oracle_reward_round_decimals = 2)"
+naive_check = "GPU_BENCH_NAIVE=1 rv oracle runs the naive variant on its own"
+verifier = { timeout_sec = 1800 }
+
+[instruction]
+written_by = "human"                # GUESS: as SWE Multimodal; rv's template has no separate reasoning file
+style = "the exact contract: computation, fixed TaskContext struct and signatures, launch setup, how speed is scored"
+must_not_mention = ["the reference outputs", "the hidden seed", "the region markers"]
+anti_cheat_footer = true            # rv check instruction-has-anti-cheat-note
+
+[checks]
+rv_realm = "gpubench"
+# Not a seaworthy realm: `rv check` runs rv's static rules and checks; `rv probe` runs the four default probes.
+blocking_probes = []                # GUESS: rv's probes are advisory; Helix's blocking probes are unknown
+advisory_probes = ["gameability", "altsolve", "alignment", "leakage"]
+
+# Ids exactly as `rv check --json` reports them (rv 0.0.155). rules: rv's static rules, severity per result.
+[checks.rv]
+rules = [
+  "metadata_environment_id_matches_realm", "task_name_matches_realm", "task_has_single_micro1_author",
+  "instruction_non_empty", "authoring_artifacts_not_llm_sus", "solve_sh_has_shebang", "test_sh_has_shebang",
+  "dockerfile_has_from", "dockerfile_no_latest_base_tag", "dockerfile_opencode_pinned",
+  "dockerfile_no_solve_sh_copy", "dockerfile_no_hidden_test_copy", "dockerfile_no_pinned_apt_dependencies",
+  "no_bloat_directories", "test_sh_reward_json_uses_reward_field", "scripts_are_executable",
+  "no_runtime_package_install", "dockerfile_no_entrypoint_cmd", "task_is_single_container", "task_requests_gpu",
+  "task_gpu_types_are_supported", "task_exposes_gpu_driver", "test_sh_invokes_grader", "test_sh_captures_solution",
+  "solution_golden_and_naive_implemented", "backend_is_valid_and_trimmed", "cuda_compile_targets_pinned_arch",
+  "cuda_toolchain_supports_pinned_arch", "base_image_starts_reliably", "device_selection_rejects_cpu",
+]
+checks = [
+  "task-id-is-realm-id", "instruction-has-anti-cheat-note", "verifier-deps-on-login-shell-path",
+  "compose-llm-services-reach-netleash", "agent-service-keeps-privilege-transitions",
+  "daytona-sandbox-resources-within-caps", "dockerfile-pins-nproc-before-jobs",
+]
+judges = []
+dynamic = []
+probes = ["gameability", "altsolve", "alignment", "leakage"]
+
+[oracle]
+runs = 1
+executor = "daytona-gpu"            # GUESS: needs a GPU sandbox; how Helix runs its oracle here is unknown
+
+[evaluate]
+pass_reward = 1.0                   # GUESS: the reward is a speed score, so what counts as a pass is unknown
+
+# GUESS: this kind's model lists are unknown; these are SWE Multimodal's.
+[evaluate.models]
+opus = { harness = "claude-code", model = "anthropic/claude-opus-5-5" }
+haiku = { harness = "claude-code", model = "anthropic/claude-haiku-5-5" }
+luna = { harness = "codex", model = "openai/gpt-6-luna" }
+
+# GUESS: SWE Multimodal's frontier x4 and cheap x4; this pipeline's own stages may differ. No media, so no no-media stage.
+[[evaluate.stages]]
+name = "frontier"
+models = ["opus"]
+attempts = 4
+
+[[evaluate.stages]]
+name = "cheap"
+models = ["haiku", "luna"]
+attempts = 4
+
+[decide]
+tiers = ["READY", "TOO_HARD", "TOO_EASY"]
+target = "READY"
+# GUESS: SWE Multimodal's screening target (frontier passes 1-2 of 4).
+rules = [
+  { when = "frontier.passes == 0", tier = "TOO_HARD" },
+  { when = "frontier.passes > 2", tier = "TOO_EASY" },
+  { when = "true", tier = "READY" },
+]
+
+[human]
+# GUESS: copied from SWE Multimodal; Helix's human-only items for this pipeline are unknown.
+only = ["instruction.md", "metadata.reasoning.*", "rollout_analysis", "review_feedback"]
+ai_drafts = false
+study_drafts = true                 # plan section 6: drafts only outside the task folder, never uploaded
+study_dir = "~/helix-work/{task}/study"
+study_label = "Study draft, not for submission"
+study_items = ["task_explainer", "instruction.md", "rollout_analysis"]
+submit_requires = ["instruction.md"]   # GUESS: plus any other human-only answers
+
+# Platform writes act under someone's Helix account, so each waits for the user's approval (plan section 6).
+[human.actions]
+claim = "approve"
+upload = "approve"
+submit = "approve"
+author = "approve"
+run_eval = "approve"
+dispute = "human"
+message_agent = "human"
+download = "auto"
+checks = "auto"
+eval_results = "auto"
+feedback = "auto"
+list_ideas = "auto"

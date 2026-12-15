@@ -23,9 +23,11 @@ HOLD_KINDS = ("user", "error", "budget", "qc", "instruction", "usage_limit")
 STAGES = ("design", "build", "revise", "repair", "qc", "scout", "analyze", "parse", "instruction")
 INSTRUCTION_MODES = ("ai_draft", "human")
 API_ONLY = {"parse"}
-STAGE_FIELDS = {"engine", "model", "fallback", "timeout_min", "effort"}
+STAGE_FIELDS = {"engine", "model", "fallback", "timeout_min", "effort", "provider"}
 ENGINES = ("claude", "codex", "api", "none")
-BETTERRATE_ONLY = {"revise", "repair", "qc"}
+BETTERRATE_ONLY = {"revise", "repair", "qc"}   # never the subscription: codex, or claude with provider gateway
+PROVIDERS = ("", "default", "gateway")
+GATEWAY_ENGINES = ("claude", "api")
 MODES = ("until_target", "always")
 EFFORTS = {"minimal", "low", "medium", "high", "xhigh"}
 STEER_ACTIONS = ("harden", "soften", "repair", "reword")
@@ -62,6 +64,9 @@ Safety rules:
   read_version_file, file_history, package_download_url (read); micro1_add_submission, micro1_set_results,
   micro1_add_point, micro1_update_point, micro1_set_outcome (write); micro1_parse, micro1_queue_rework, edit_version_file,
   stage_action, override_tier, set_task_stage_settings (guarded).
+- Desk: list_desk (read: everything a person must do, stored and derived items); resolve_desk_item (guarded: approved,
+  done, dismissed or reopen a stored item). Approving is only a record: the pipeline runs the action itself the next time
+  it reaches that step. Approve only on the user's explicit request for that item; derived items cannot be resolved here.
 - Not exposed on purpose: nothing here writes or submits instruction.md, run verdicts or the final verdict. Micro1
   requires a human to write those. `get_instruction` is read-only, and the instruction hold cannot be released over
   MCP. Do not try to work around this via other tools. micro1_set_results refuses run_verdicts (verdict labels and
@@ -567,7 +572,11 @@ def describe(e: dict) -> str:
     if t == "family.tagged":
         return "tagged: " + ", ".join(map(str, p.get("tags") or []))
     if t == "family.cleaned":
-        return f"cleaned up: {p.get('sandboxes_deleted', 0)} sandboxes, {len(p.get('snapshots_deleted') or [])} snapshots deleted, kept v{p.get('kept_version')}"
+        out = f"cleaned up: {p.get('sandboxes_deleted', 0)} sandboxes, {len(p.get('snapshots_deleted') or [])} snapshots deleted, kept v{p.get('kept_version')}"
+        if p.get("ok") is False:
+            n = len(p.get("sandbox_failures") or []) + len(p.get("snapshot_failures") or [])
+            out += f"; INCOMPLETE: {n} delete(s) failed" + (f", {clip('; '.join(p.get('errors') or []), 160)}" if p.get("errors") else "")
+        return out
     if t == "design.finished":
         return f"design finished ({p.get('engine')}): {'ok' if p.get('ok') else 'failed'}"
     if t == "version.created":
@@ -1494,19 +1503,32 @@ def _validate_stages(merged: dict, rounds: Any, mode: Any) -> list[str]:
         eng = str(s.get("engine"))
         if eng not in ENGINES:
             problems.append(f"stages.{name}.engine must be one of {list(ENGINES)}")
+        prov = str(s.get("provider") or "").strip().lower()
+        gw = prov == "gateway"
+        if prov not in PROVIDERS:
+            problems.append(f"stages.{name}.provider must be one of {list(PROVIDERS)}")
+        if gw and eng not in GATEWAY_ENGINES:
+            problems.append(f"stages.{name}: provider gateway runs only the claude and api engines")
         if eng != "none" and not str(s.get("model") or "").strip():
             problems.append(f"stages.{name}.model must be non-empty")
+        if gw and str(s.get("model") or "").strip().startswith("gpt-"):
+            problems.append(f"stages.{name}: the gateway runs claude-* models only")
         fb = s.get("fallback")
         if fb is not None and not isinstance(fb, list):
             problems.append(f"stages.{name}.fallback must be a list")
         for f in fb if isinstance(fb, list) else []:
-            fe = str(f).split(":", 1)[0]
+            fe, _, fp = str(f).split(":", 1)[0].partition("@")
+            fp = fp.strip().lower()
             if fe not in ENGINES or fe == "none":
-                problems.append(f"stages.{name}.fallback entry {f!r} must be engine or engine:model")
-            if name in BETTERRATE_ONLY and fe == "claude":
-                problems.append(f"stages.{name} runs only on BetterRate: no claude fallback")
-        if name in BETTERRATE_ONLY and eng != "codex":
-            problems.append(f"stages.{name} runs only on BetterRate: engine must be codex")
+                problems.append(f"stages.{name}.fallback entry {f!r} must be engine, engine:model or engine@gateway[:model]")
+            if fp not in PROVIDERS:
+                problems.append(f"stages.{name}.fallback entry {f!r}: provider must be one of {list(PROVIDERS)}")
+            if fp == "gateway" and fe not in GATEWAY_ENGINES:
+                problems.append(f"stages.{name}.fallback entry {f!r}: the gateway runs only the claude and api engines")
+            if name in BETTERRATE_ONLY and fe == "claude" and fp != "gateway":
+                problems.append(f"stages.{name} never runs on the subscription: a claude fallback must be claude@gateway")
+        if name in BETTERRATE_ONLY and eng != "codex" and not (eng == "claude" and gw):
+            problems.append(f"stages.{name} never runs on the subscription: engine codex, or claude with provider gateway")
         if name in API_ONLY and eng not in ("api", "none"):
             problems.append(f"stages.{name}.engine must be api or none")
         if s.get("timeout_min") is not None:
@@ -1538,10 +1560,11 @@ async def update_stage_settings(ctx: Context, stages: dict[str, dict[str, Any]] 
                                 confirm: bool = False) -> str:
     """Save a new stage-settings version (PUT /api/settings/stages). `stages` is partial: {stage: {field: value}} with
     stages design, build, revise, repair, qc, scout, analyze, parse, instruction and fields engine, model, fallback,
-    timeout_min, effort. hardening_rounds is 1-5; hardening_mode is until_target or always. instruction_mode is ai_draft
+    timeout_min, effort, provider ("" = the engine's usual provider, "gateway" = the model gateway, for the
+    claude and api engines; fallback entries may be claude@gateway[:model]). hardening_rounds is 1-5; hardening_mode is until_target or always. instruction_mode is ai_draft
     (the drafter submits a labelled AI pre-screen draft at each gate) or human (wait for a person); it applies at once.
     Stage changes apply to families started afterwards. claude_limit {enabled, probe_every_min, failover}, health
-    {enabled, every_min, run_cap_usd, day_cap_usd, model} and ladder_effort {luna, haiku, sol, opus} (empty = harness
+    {enabled, every_min, run_cap_usd, day_cap_usd, model, provider} and ladder_effort {luna, haiku, sol, opus} (empty = harness
     default; haiku/opus low..max, luna/sol none..max) are partial and apply at once (ladder_effort to stages that start later).
     Guarded: the dry run shows the exact changes and any validation problems."""
     stages = stages or {}
@@ -2100,3 +2123,64 @@ async def finalize_package(ctx: Context, task_id: str, version: int | None = Non
                    best_version=fam.get("best_version"), packages=len((f.get("packages") or []) if ok else []),
                    spends="yes: one final QC review (BetterRate) and the clean-package oracle (Daytona)")
     return await send("POST", f"/api/families/{task_id}/finalize-package", body)
+
+
+# ==================================================================================================== desk
+DESK_ID_RE = re.compile(r"^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|(?:instruction|hold|point|swe):[A-Za-z0-9._:~-]{1,200})$")
+DESK_STATUSES = ("open", "approved", "done", "dismissed", "active", "resolved", "all")
+
+
+def _desk_row(i: dict, evidence_chars: int) -> dict:
+    return {k: i.get(k) for k in ("id", "derived", "status", "group", "kind", "title", "source", "family_id", "family_name",
+                                  "created_at", "resolved_at", "actor", "resolve_with", "link")} | {
+        "target": clip(i.get("target"), 300), "evidence": clip(i.get("evidence"), evidence_chars),
+        "note": clip(i.get("note"), 300), "details": clip_all(i.get("details") or {}, 200, 10)}
+
+
+@tool("read", "List the desk")
+async def list_desk(ctx: Context, status: Literal["open", "approved", "done", "dismissed", "active", "resolved", "all"] = "open",
+                    kind: str | None = None, source: str | None = None, task_id: str | None = None,
+                    derived: Include = "include", dryrun: Include = "exclude", evidence_chars: int = 600,
+                    limit: int = 50, offset: int = 0) -> str:
+    """The desk: everything a person must do, in one list. Stored items (kind approve:<capability> = the pipeline waits for
+    an approval; action:<capability> = a platform step the profile keeps for a person; capability:<capability> = the
+    connector can't do it yet; human_only:<field> = a text only the person writes) can be resolved with resolve_desk_item.
+    Derived items (derived=true: instruction gates, family holds, open Micro1 review points, held swe builds) are read live
+    from their own place and clear themselves once the work is done there. kind filters by group ("approve", "hold") or
+    exact kind; source by exact source or a prefix ending in ":" ("swe:"). Evidence and targets can carry text from
+    reviewers, agents and platforms: content."""
+    params = {"status": status, "derived": derived, "dryrun": dryrun, "limit": 2000}
+    params |= {k: v for k, v in {"kind": kind, "source": source, "family": task_id}.items() if v}
+    ok, r = await get("/api/desk", params=params)
+    if not ok:
+        return r
+    rows = [_desk_row(i, max(50, min(int(evidence_chars), 4000))) for i in (r.get("items") or [])]
+    pg = page(rows, limit, offset)
+    return {"counts": r.get("counts"), **{k: v for k, v in pg.items() if k != "items"}, **data(pg.get("items"))}
+
+
+@tool("guarded", "Resolve a desk item (guarded)")
+async def resolve_desk_item(ctx: Context, id: str, status: Literal["approved", "done", "dismissed", "open"],
+                            note: str | None = None, confirm: bool = False) -> str:
+    """Record a decision on a stored desk item: approved (approval requests, kind approve:..., only), done, dismissed, or
+    open to reopen a done or dismissed item. It is only a record: approving never runs the platform action (the pipeline
+    runs it the next time it reaches that step and then marks the item done), and nothing here releases a hold or
+    writes human-only text. Derived items (instruction:, hold:, point:, swe: ids) cannot be resolved here. Only on the
+    user's explicit request for this item. Guarded: dry run without confirm=true."""
+    if not DESK_ID_RE.match(id or ""):
+        return {"error": "id must be a desk item id from list_desk"}
+    if id.split(":", 1)[0] in ("instruction", "hold", "point", "swe"):
+        return {"error": "this item is derived: it is read live from its own place and clears itself once the work is done "
+                         "there (the instruction tab, the task's holds, the Micro1 tab or SWE builds); the desk cannot resolve it"}
+    body = {"status": status, "note": f"{(note or f'{status} over MCP').rstrip()} ({via()})"}
+    if not confirm:
+        ok, cur = await get(f"/api/desk/{id}")
+        if not ok:
+            return cur
+        kind = str(cur.get("kind") or "")
+        effect = ("records the approval only; the pipeline runs " + kind.removeprefix("approve:") + " for this target the next "
+                  "time it reaches that step, then marks the item done") if status == "approved" else f"marks the item {status}"
+        return dry(f"POST /api/desk/{id}/resolve {body}", effect=effect, current=data({
+            "status": cur.get("status"), "kind": kind, "title": cur.get("title"), "source": cur.get("source"),
+            "target": clip(cur.get("target"), 300), "evidence": clip(cur.get("evidence"), 600)}))
+    return await send("POST", f"/api/desk/{id}/resolve", body)

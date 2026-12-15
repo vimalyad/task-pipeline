@@ -2,9 +2,16 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from pipeline_worker.checks import common, swe, terminal
 from pipeline_worker.platforms import load_profile
 from tests.test_swe_checks import STUB_LOG_PARSERS
+
+# The terminal checks import pipeline_worker.config, which creates its folders under /home/coder/pipeline/data on import.
+# Off the pipeline host (in CI) that folder is absent and cannot be created, so those tests run on the host only.
+needs_host_data = pytest.mark.skipif(not Path("/home/coder/pipeline/data").is_dir(),
+                                     reason="needs the pipeline host: /home/coder/pipeline/data is absent")
 
 
 def _swe_task(tmp_path, *, media=True):
@@ -42,6 +49,7 @@ def test_swe_problems_flag_missing_media(tmp_path):
 
 
 # ---- terminal-check type ----
+@needs_host_data
 def test_terminal_problems_lists_missing_required(tmp_path):
     # an empty dir -> structural_problems reports missing REQUIRED files (terminalcraft shape)
     probs = terminal.problems(tmp_path)
@@ -62,6 +70,7 @@ def test_run_dispatches_to_swe(tmp_path):
     assert rep["shared"] == [] and rep["specific"] == []
 
 
+@needs_host_data
 def test_run_dispatches_to_terminal(tmp_path):
     rep = common.run(tmp_path, load_profile("realm-terminalcraft"))
     assert rep["type"] == "terminal"

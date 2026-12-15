@@ -452,10 +452,8 @@ def s_real_oracle(s):
     real = [j for j in jobs if (DATA / "jobs" / j / ".daytona").exists()]
     s.check("the clean-package oracle ran on Daytona (real job folder)", bool(real), real)
     time.sleep(20)
-    trials = set()
-    for j in real:
-        trials |= H._job_trials(j)
-    left = [x.get("id") for x in H.list_sandboxes() if any(str((x.get("labels") or {}).get("harbor.session_id", "")).startswith(t + "__") for t in trials)]
+    left = [x.get("id") for x in H.list_sandboxes(H.owned_labels(family=s.fid))
+            if str(x.get("state") or "").lower() not in ("destroyed", "destroying")]
     s.check("no Daytona sandbox of ours left after the family finished", not left, left)
     snaps = set()
     for j in real:
