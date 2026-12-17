@@ -505,9 +505,10 @@ checker on the same version, in the background. The QC step does not wait for it
 - **Policies:** `data/qa-review/policies/common.md`, then `<profile id>.md` for the family's profile (families from before
   profiles use `realm-terminalcraft`), plus `pre-gate.md` while `instruction.md` is still the placeholder. They hold
   platform rules and are not in this repository either.
-- **Run:** in the agent sandbox on a copy of the version taken when it starts (later repair builds do not change it), the
-  checker read only at `/opt/qa-review`, the `claude` CLI through the gateway (`qa_review_model`, `qa_review_timeout_min`).
-  At most two run at once per worker. Each is in the process registry, so `bin/deploy` waits for it.
+- **Run:** in the agent sandbox on a copy of the version taken when it starts (later repair builds do not change it), with
+  copies of the checker (`/opt/qa-review`) and the policies, and the `claude` CLI through the gateway (`qa_review_model`,
+  `qa_review_timeout_min`). Results come back through `/tmp/pipeline-qc/<run>` (where the sandbox helper may sync to) and
+  move to the store. At most two run at once per worker. Each is in the process registry, so `bin/deploy` waits for it.
 - **Result:** `data/store/qc/<family>/qa-review/v<N>-<phase>-<stamp>/` (the checker's `report.json`, `report.html`,
   `report.md`, `ledger.json`) and, beside it, `<same name>.json`: the result as a pipeline QC report. A failed finding the
   builder can fix is a required fix (severe: critical, moderate: major), a low one is optional, and one only a person can
