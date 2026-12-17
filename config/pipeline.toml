@@ -57,6 +57,12 @@ model = "gpt-6.1-sol"    # `codex` model on BetterRate when [stages.qc] runs cod
 timeout_min = 45         # per review
 block_on = ["FAIL", "HOLD"]   # these send the version back for a repair build (HOLD only with required fixes)
 human_only_nonblocking = true   # rights-holder grants, hosted/submission-runner runs, blind solves -> human_required, never blocking
+# qa-review checker beside every QC review (README "qa-review shadow"): "off" or "shadow" (recorded and compared, never decides)
+qa_review = "shadow"
+qa_review_commit = "0a5df766974c03b8d53457c7b7879bd4b309d966"   # installed at data/qa-review/checkers/<commit>/
+qa_review_reviewer = "claude"         # the claude CLI through the gateway
+qa_review_model = "claude-opus-5-5"
+qa_review_timeout_min = 40
 
 [research]
 enabled = true           # research intake: a scout agent proposes approaches from submitted papers, datasets and notes

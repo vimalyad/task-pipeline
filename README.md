@@ -497,6 +497,29 @@ finishing" (phase-record was accepted at 19:41 with neither).
   - Dashboard: a "Finish the package" card on finished tasks whose best draft has no clean package. MCP `finalize_package` (guarded).
   - Dry runs: `accept_finalize`, `finalize_package`.
 
+**qa-review shadow.** With `[qc] qa_review = "shadow"`, every QC review (not dry runs) also starts the external qa-review
+checker on the same version, in the background. The QC step does not wait for it, and its answer never decides anything.
+- **Checker:** one pinned version at `data/qa-review/checkers/<qa_review_commit>/` (a copy of the checker's repository at
+  that commit, with a `.commit` file holding the sha). Nothing of it is in this repository. A missing or mismatched copy
+  is recorded as a `qc.shadow` error and nothing else happens.
+- **Policies:** `data/qa-review/policies/common.md`, then `<profile id>.md` for the family's profile (families from before
+  profiles use `realm-terminalcraft`), plus `pre-gate.md` while `instruction.md` is still the placeholder. They hold
+  platform rules and are not in this repository either.
+- **Run:** in the agent sandbox on a copy of the version taken when it starts (later repair builds do not change it), the
+  checker read only at `/opt/qa-review`, the `claude` CLI through the gateway (`qa_review_model`, `qa_review_timeout_min`).
+  At most two run at once per worker. Each is in the process registry, so `bin/deploy` waits for it.
+- **Result:** `data/store/qc/<family>/qa-review/v<N>-<phase>-<stamp>/` (the checker's `report.json`, `report.html`,
+  `report.md`, `ledger.json`) and, beside it, `<same name>.json`: the result as a pipeline QC report. A failed finding the
+  builder can fix is a required fix (severe: critical, moderate: major), a low one is optional, and one only a person can
+  resolve goes to `human_required` and never blocks; the recommendation follows the fixable findings (severe: FAIL,
+  moderate: HOLD, none: PASS). The pipeline's own checks (data sourcing, human-only items, the pre-gate rule) are applied
+  as for any review.
+- **Events:** `qc.shadow` (recommendation, the checker's decision, counts, `compare` with this review: both
+  recommendations, `agree`, required fixes and blocking on each side), or `qc.shadow` with `error`; `cost.recorded` with
+  `kind = agent:qc-<phase>-qa-review` (gateway, not billed).
+- **By hand:** `pipeline qa-review <task_dir> [--profile ID] [--compare qc_report.json]` reviews any folder, waits and
+  prints the result; it emits no pipeline events.
+
 **Restart quiet check.** `pipeline quiet` (`python -m pipeline_worker.health --quiet`, exit 0 when quiet) requires all of these:
 - no `harbor run` process;
 - no codex, claude or bwrap process, except a session someone runs at a terminal (it has a controlling tty and no

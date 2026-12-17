@@ -60,6 +60,13 @@ case "${1:-status}" in
     OUT=$(realpath -m "${3:-$P/data/store/qc/standalone/$(basename "$TD")-$(date -u +%Y%m%dT%H%M%S).json}")
     cd $P/worker && exec .venv/bin/python -m pipeline_worker.qc "$TD" "$OUT"
     ;;
+  qa-review)
+    # The qa-review checker on any task folder, in the agent sandbox (emits no pipeline events).
+    # Usage: pipeline qa-review <task_dir> [--profile ID] [--compare qc_report.json] [--out DIR]
+    [ -n "${2:-}" ] || { echo "usage: pipeline qa-review <task_dir> [--profile ID] [--compare qc_report.json] [--out DIR]"; exit 1; }
+    shift
+    cd $P/worker && exec .venv/bin/python -m pipeline_worker.qareview_run "$@"
+    ;;
   logs) sudo journalctl -u "${2:-pipeline-worker}" -n "${3:-100}" --no-pager ;;
   dryrun)
     # zero-spend end-to-end self-test with mock engines (needs [dryrun] enabled = true); see README "Dry run"
