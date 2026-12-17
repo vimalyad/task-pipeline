@@ -33,6 +33,7 @@ MAX_RUNNING = 2                              # shadow reviews at once in one wor
 DEFAULT_PROFILE = "realm-terminalcraft"      # families created before profiles have none
 # The sandbox helper syncs a run's writable folder back only to a few places; this is the one meant for QC scratch.
 SYNC_ROOT = Path("/tmp/pipeline-qc")
+SCRATCH_DIR = "test-work"                    # the checker's own work folder inside its results
 
 _jobs: set[asyncio.Task] = set()
 _slots: asyncio.Semaphore | None = None
@@ -174,7 +175,9 @@ async def _review(p: Prepared, fid: str | None) -> tuple[str | None, dict]:
                                     path=f"{sandbox.QC_VENV}/bin:" + sandbox.AGENT_PATH, open_mode="xb")
     errors = p.run.sync()
     if p.synced is not None and p.synced.is_dir():
-        shutil.copytree(p.synced, p.out, dirs_exist_ok=True)
+        # The reports and logs only: test-work is the reviewer's scratch (a task copy and test environments, hundreds
+        # of MB, with links that only resolve inside the sandbox).
+        shutil.copytree(p.synced, p.out, dirs_exist_ok=True, symlinks=True, ignore=shutil.ignore_patterns(SCRATCH_DIR))
         shutil.rmtree(p.synced, ignore_errors=True)
         if p.synced.exists():
             log.warning("qa-review: could not remove %s (is %s owned by another user?)", p.synced, SYNC_ROOT)
