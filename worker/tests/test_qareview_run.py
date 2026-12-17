@@ -90,6 +90,20 @@ def test_a_finished_review_is_mapped_compared_and_recorded(monkeypatch, events, 
     assert saved["required_fixes"][0]["fix"] == "[V2] Accept either order"
 
 
+def test_results_come_back_without_the_checker_scratch(monkeypatch, tmp_path):
+    monkeypatch.setattr(qareview_run.agents, "claude_env", lambda prov: ({}, {}))
+    qa = {"decision": "ship", "findings": [], "problems": {}}
+    p = prepared(tmp_path, None)
+    synced = tmp_path / "synced"
+    (synced / "test-work" / "venv" / "bin").mkdir(parents=True)
+    (synced / "test-work" / "venv" / "bin" / "python3").symlink_to("/only/inside/the/sandbox")
+    (synced / "report.json").write_text(json.dumps(qa))
+    p.synced = synced
+    error, got = asyncio.run(qareview_run._review(p, "fam"))
+    assert error is None and got == qa
+    assert (p.out / "report.json").exists() and not (p.out / "test-work").exists() and not synced.exists()
+
+
 def test_a_crashed_review_is_recorded_with_its_reason(monkeypatch, events, tmp_path):
     monkeypatch.setattr(qareview_run.agents, "claude_env", lambda prov: ({}, {}))
     p = prepared(tmp_path, None)
