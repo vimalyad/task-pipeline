@@ -981,6 +981,13 @@ async def qc_review(inp: dict) -> dict:
     block = rec in cfg["block_on"] and (rec == "FAIL" or bool(report["required_fixes"]))
     out = {"recommendation": rec, "required_fixes": report["required_fixes"], "counts": c, "report_path": str(rpath),
            "phase": phase, "blocking": block, "usd": round(res["usd"], 6)}
+    if dr is None:
+        # qa-review beside this review ([qc] qa_review): it runs in the background and never decides anything here
+        try:
+            from . import qareview_run
+            qareview_run.launch(task_path, fid, v, phase, stamp, report, str(rpath), cfg["block_on"])
+        except Exception as e:
+            activity.logger.warning("qa-review shadow could not start: %s", e)
     # lessons build: a QC "fail" on an approved lesson is a repeated mistake (A.5)
     try:
         from . import lessons as L
