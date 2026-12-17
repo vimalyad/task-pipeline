@@ -13,6 +13,7 @@ import argparse
 import asyncio
 import json
 import logging
+import shutil
 import sys
 import time
 from dataclasses import dataclass, field
@@ -30,6 +31,8 @@ SBX_CHECKER = "/opt/qa-review"
 SBX_POLICIES = "/opt/qa-policies"
 MAX_RUNNING = 2                              # shadow reviews at once in one worker
 DEFAULT_PROFILE = "realm-terminalcraft"      # families created before profiles have none
+# The sandbox helper syncs a run's writable folder back only to a few places; this is the one meant for QC scratch.
+SYNC_ROOT = Path("/tmp/pipeline-qc")
 
 _jobs: set[asyncio.Task] = set()
 _slots: asyncio.Semaphore | None = None
@@ -42,6 +45,7 @@ class Prepared:
     out: Path
     timeout_min: int
     info: dict = field(default_factory=dict)
+    synced: Path | None = None       # where the helper copies the checker's results back, before they move to out
 
 
 def base_dir(st: dict) -> Path:
@@ -75,12 +79,16 @@ def prepare(task_path: Path, out: Path, fid: str | None, phase: str, profile: st
     if is_pre_gate(task_path) and (base / "policies" / "pre-gate.md").is_file():
         names.append("pre-gate.md")
     out.mkdir(parents=True)
+    # Made here, as this user, before the helper (root) would make it for the first sync: QC also uses it as scratch.
+    SYNC_ROOT.mkdir(parents=True, exist_ok=True)
     run = sandbox.Run("qc", fid or "standalone", f"{phase}-qa-review")
+    synced = SYNC_ROOT / f"qa-review-{run.id}"
     try:
-        run.add_rw(task_path, SBX_TASK, sync=False)      # copied now
-        run.add_rw(out, SBX_OUT, copy=False, sync=True)
-        run.add_ro(checker, SBX_CHECKER)
-        run.add_ro(base / "policies", SBX_POLICIES)
+        # Everything is copied in now (the helper mounts only its own read-only sources); the checker is small.
+        run.add_rw(task_path, SBX_TASK, sync=False)
+        run.add_rw(synced, SBX_OUT, copy=False, sync=True)
+        run.add_rw(checker, SBX_CHECKER, sync=False)
+        run.add_rw(base / "policies", SBX_POLICIES, sync=False)
         run.add_tools()
         run.setup_claude()
     except Exception:
@@ -90,7 +98,7 @@ def prepare(task_path: Path, out: Path, fid: str | None, phase: str, profile: st
                          "claude", st["qa_review_model"], st["qa_review_runs"], st["qa_review_timeout_min"])
     info = {"phase": phase, "mode": st["qa_review"], "commit": st["qa_review_commit"], "out": str(out),
             "reviewer": "claude", "model": st["qa_review_model"], "profile": profile, "policies": names}
-    return Prepared(run, argv, out, st["qa_review_timeout_min"], info)
+    return Prepared(run, argv, out, st["qa_review_timeout_min"], info, synced)
 
 
 def launch(task_path: Path, fid: str, v: int, phase: str, stamp: str, ours: dict, ours_path: str,
@@ -165,6 +173,11 @@ async def _review(p: Prepared, fid: str | None) -> tuple[str | None, dict]:
                                     env={**plain, "PYTHONPATH": SBX_CHECKER}, secrets=secrets,
                                     path=f"{sandbox.QC_VENV}/bin:" + sandbox.AGENT_PATH, open_mode="xb")
     errors = p.run.sync()
+    if p.synced is not None and p.synced.is_dir():
+        shutil.copytree(p.synced, p.out, dirs_exist_ok=True)
+        shutil.rmtree(p.synced, ignore_errors=True)
+        if p.synced.exists():
+            log.warning("qa-review: could not remove %s (is %s owned by another user?)", p.synced, SYNC_ROOT)
     if timed_out:
         return f"qa-review ran past {p.timeout_min} minutes (rc {rc})", {}
     if errors:
@@ -194,13 +207,17 @@ def main(args: list[str]) -> int:
     ap.add_argument("--profile", default=DEFAULT_PROFILE, help="whose policy files to use")
     ap.add_argument("--compare", type=Path, help="a pipeline QC report to compare the result with")
     ap.add_argument("--out", type=Path, help="results folder (default data/store/qc/standalone/qa-review/<task>-<time>)")
+    ap.add_argument("--commit", help="the checker version to use instead of [qc] qa_review_commit")
     a = ap.parse_args(args)
     st = qareview.settings()
+    if a.commit:
+        st["qa_review_commit"] = a.commit
     if not st["qa_review_commit"]:
-        print("set [qc] qa_review_commit in config/pipeline.toml first", file=sys.stderr)
+        print("set [qc] qa_review_commit in config/pipeline.toml, or pass --commit", file=sys.stderr)
         return 2
     task = a.task_dir.resolve()
-    out = (a.out or STORE / "qc" / "standalone" / "qa-review" / f"{task.name}-{time.strftime('%Y%m%dT%H%M%S')}").resolve()
+    name = f"{task.parent.name}-{task.name}" if task.name.startswith("v") else task.name
+    out = (a.out or STORE / "qc" / "standalone" / "qa-review" / f"{name}-{time.strftime('%Y%m%dT%H%M%S')}").resolve()
     try:
         p = prepare(task, out, None, "standalone", a.profile, st)
     except Exception as e:
