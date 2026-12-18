@@ -97,6 +97,9 @@ export const useQueue = (all: boolean) =>
 export const useResearch = () => useQuery({ queryKey: keys.research, queryFn: () => api.get("/api/research") as Promise<Row>, staleTime: 15_000 });
 export const useSweRuns = (poll: number | false = 20_000) =>
   useQuery({ queryKey: keys.swe, queryFn: () => api.get("/api/swe/runs") as Promise<Row[]>, staleTime: 10_000, refetchInterval: laterIfMissing(poll) });
+/** Who picked which swe PR / Helix idea, and the end of the pick log (under keys.swe, so a build refreshes it). */
+export const useSwePicks = (poll: number | false = 20_000) =>
+  useQuery({ queryKey: [...keys.swe, "picks"], queryFn: () => api.get("/api/swe/picks?limit=20") as Promise<Row>, staleTime: 10_000, refetchInterval: laterIfMissing(poll) });
 export const useResearchOne = (id: string) =>
   useQuery({ queryKey: keys.researchOne(id), queryFn: () => api.get(`/api/research/${enc(id)}`) as Promise<Row>, staleTime: 10_000, refetchInterval: 60_000 });
 export const useFindings = () => useQuery({ queryKey: keys.findings, queryFn: () => api.get("/api/findings?limit=2000") as Promise<Row[]>, staleTime: 60_000 });

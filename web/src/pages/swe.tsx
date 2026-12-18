@@ -1,13 +1,30 @@
 import { FormEvent, useState } from "react";
-import { Boxes, LoaderCircle, Plus } from "lucide-react";
+import { Boxes, Hand, LoaderCircle, Plus } from "lucide-react";
 import { api, parseJson, plural, relTime, Row } from "@/lib/api";
 import { useNow } from "@/lib/live";
-import { act, keys, useSweRuns } from "@/lib/query";
+import { act, keys, useSwePicks, useSweRuns } from "@/lib/query";
 import { Button } from "@/components/ui/button";
 import { Badge, Card, CardContent, CardHeader, CardTitle, Field, Input } from "@/components/ui/basic";
 import { EmptyState, ErrorState, LoadingRows, PageHeader } from "@/components/common";
 
 type Tone = "success" | "outline" | "neutral" | "primary" | "warning" | "danger";
+
+// The dashboard login is shared, so a pick is recorded under the name typed here (kept in this browser only).
+const PICKER_KEY = "swe.picker";
+function loadPicker(): string {
+  try {
+    return localStorage.getItem(PICKER_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+function savePicker(v: string) {
+  try {
+    localStorage.setItem(PICKER_KEY, v);
+  } catch {
+    /* private window: the name just isn't remembered */
+  }
+}
 
 // The last event type a build reached -> a short label + tone.
 const STAGE_TONE: Record<string, { label: string; tone: Tone }> = {
@@ -70,6 +87,7 @@ export default function Swe() {
         description="Start a swe_multimodal build from a merged pull request. The pipeline vendors the repo, splits the fix, computes the fail-to-pass / pass-to-pass tests, runs the checks, and drafts the facts — then holds for you to capture the media and rewrite the instruction."
         actions={<NewBuild />}
       />
+      <Picks now={now} />
       {q.isLoading ? (
         <LoadingRows />
       ) : q.isError ? (
@@ -120,15 +138,58 @@ function BuildCard({ b, now }: { b: Build; now: number }) {
   );
 }
 
+// Picked PRs / Helix ideas: who has each one and since when, so two people don't build the same one.
+function Picks({ now }: { now: number }) {
+  const q = useSwePicks();
+  const marks: Row[] = (q.data?.marks as Row[]) || [];
+  if (q.isError || marks.length === 0) return null;
+  async function release(m: Row) {
+    const mine = loadPicker().trim();
+    const other = !mine || mine !== String(m.picked_by);
+    if (other && !window.confirm(`Release ${m.key}? It is picked by ${m.picked_by}. This is logged.`)) return;
+    await act(() => api.post("/api/swe/picks/release", { ref: m.key, picked_by: mine || undefined, force: other }), {
+      loading: "Releasing…",
+      success: "Released",
+      invalidate: [keys.swe],
+    });
+  }
+  return (
+    <Card className="mb-3">
+      <CardHeader className="flex-row items-center gap-2">
+        <Hand className="size-4" />
+        <CardTitle className="text-sm">Picked ({marks.length})</CardTitle>
+      </CardHeader>
+      <CardContent className="grid gap-2 text-sm">
+        {marks.map((m) => (
+          <div key={String(m.key)} className="flex flex-wrap items-center justify-between gap-2">
+            <span className="min-w-0 truncate">
+              <span className="font-medium">{String(m.key)}</span>{" "}
+              <span className="text-muted-foreground">
+                picked by {String(m.picked_by)} {relTime(m.picked_at, now)} via {String(m.source)}
+                {m.task?.title ? ` · ${String(m.task.title).slice(0, 80)}` : ""}
+              </span>
+            </span>
+            <Button variant="outline" size="sm" onClick={() => release(m)}>
+              Release
+            </Button>
+          </div>
+        ))}
+      </CardContent>
+    </Card>
+  );
+}
+
 function NewBuild() {
   const [pr, setPr] = useState("");
+  const [picker, setPicker] = useState(loadPicker);
   const [busy, setBusy] = useState(false);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!pr.trim() || busy) return;
     setBusy(true);
-    const r = await act(() => api.post("/api/swe/build", { pr: pr.trim() }), {
+    savePicker(picker.trim());
+    const r = await act(() => api.post("/api/swe/build", { pr: pr.trim(), picked_by: picker.trim() || undefined }), {
       loading: "Starting the build…",
       success: "Build started",
       invalidate: [keys.swe],
@@ -138,7 +199,10 @@ function NewBuild() {
   }
 
   return (
-    <form onSubmit={submit} className="flex items-end gap-2">
+    <form onSubmit={submit} className="flex flex-wrap items-end gap-2">
+      <Field label="Your name" className="w-[10rem]">
+        <Input value={picker} onChange={(e) => setPicker(e.target.value)} placeholder="who picks it" disabled={busy} maxLength={80} />
+      </Field>
       <Field label="Pull request" className="min-w-[18rem]">
         <Input value={pr} onChange={(e) => setPr(e.target.value)} placeholder="owner/repo#123 or a PR URL" disabled={busy} />
       </Field>

@@ -63,6 +63,16 @@ def _desk_human_work(fam: str, task_dir: str, profile) -> None:
         log.warning("could not put the human-only work of %s on the desk: %s", fam, e)
 
 
+def _pick(inp: dict, pr: str, request_id: str, resume: bool) -> dict | None:
+    """The pick for a new build: the name the dashboard sent (else its actor), names and ids only."""
+    if not pr or resume:
+        return None
+    actor = str(inp.get("actor") or "human (dashboard)")[:80]
+    return {"by": str(inp.get("picked_by") or actor), "source": "worker:swe-build",
+            "identity": {"actor": actor, "request_id": request_id},
+            "context": {"request_id": request_id}, "force": bool(inp.get("force_pick"))}
+
+
 def _heartbeat(detail: str) -> None:
     try:
         activity.heartbeat(detail)
@@ -72,7 +82,8 @@ def _heartbeat(detail: str) -> None:
 
 @activity.defn(name="SweBuild")
 async def swe_build(inp: dict) -> dict:
-    """Run one swe build to the media hold. inp: {pr, request_id, resume?, task_dir?}. Emits
+    """Run one swe build to the media hold. inp: {pr, request_id, resume?, task_dir?, picked_by?, actor?,
+    force_pick?}. A new build picks the PR for picked_by (swe.picks; someone else's pick fails the build). Emits
     swe.build.started, a swe.build.stage per stage, and swe.build.held / swe.build.failed."""
     pr = str(inp.get("pr") or "").strip()
     request_id = str(inp.get("request_id") or uuid.uuid4().hex)
@@ -94,7 +105,8 @@ async def swe_build(inp: dict) -> dict:
     driver = swe_run.Driver(on_stage=_emit_stage(fam, request_id),
                             make_test_runner=swe_runner.make_test_runner,
                             oracle=swe_runner.oracle,
-                            make_engine=swe_run._plain_engine)
+                            make_engine=swe_run._plain_engine,
+                            pick=_pick(inp, pr, request_id, resume))
     workdir = SWE_TASKS
     workdir.mkdir(parents=True, exist_ok=True)
     profile = _profile()

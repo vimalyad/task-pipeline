@@ -3,7 +3,9 @@
 The one build path: the SweBuild activity (POST /api/swe/build) and `pipeline helix build` both call run(). It chains
 the swe modules in order and stops at the first human hold:
 
-    resolve -> dedup -> download -> assemble -> oracle -> qc -> draft -> HOLD: media
+    pick -> resolve -> dedup -> download -> assemble -> oracle -> qc -> draft -> HOLD: media
+
+  pick      mark the PR as picked by this person (swe.picks); someone else's pick stops the run before any work
 
   resolve   the PR's metadata (gh api, cached); it must be merged
   dedup     the PR-identity ledger (one PR -> one task)
@@ -29,7 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
 
-from . import build, dedup, qc, study
+from . import build, dedup, picks, qc, study
 from .common import read_json, task_name, task_work_dir, write_json
 
 # Auto stages the driver runs, in order; everything after `media` is a human/connector hold.
@@ -46,6 +48,7 @@ class RunResult:
     problems: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     meta: dict = field(default_factory=dict)
+    pick: dict = field(default_factory=dict)      # this run's pick: {action, key, picked_by, picked_at}
 
     @property
     def ok(self) -> bool:
@@ -142,6 +145,8 @@ class Driver:
     aim_p2p: int = 100
     docstrings: bool = True
     on_stage: Optional[Callable[[str, "RunResult"], None]] = None   # called after each stage (events)
+    # who starts this build: picks.pick() keyword arguments {by, source, identity?, context?, force?}; None = no mark
+    pick: Optional[dict] = None
 
 
 def _call_download(d: Driver, pr: str, dest: Path, profile, task: str | None = None) -> Path:
@@ -174,6 +179,19 @@ def run(pr: str, *, workdir, driver: Optional[Driver] = None, profile=None,
         res.problems = []
     else:
         res = RunResult(pr=pr)
+
+    if d.pick and pr:
+        # Every build start is a pick (not a cached stage): a PR someone else picked is refused before any work.
+        try:
+            got = picks.pick(pr, **d.pick)
+            res.pick = {"action": got["action"], "key": got["key"], "picked_by": got["mark"]["picked_by"],
+                        "picked_at": got["mark"]["picked_at"]}
+        except picks.PickConflict as e:
+            res.problems.append(f"pick refused: {e}")
+            _save(res)
+            return res
+        except Exception as e:  # noqa: BLE001 - the mark is bookkeeping; a broken store must not stop the build
+            res.warnings.append(f"could not record the pick: {e}")
 
     def step(name: str, fn) -> bool:
         """Run one stage; record + persist. Return True to continue, False to stop (problem/hold)."""
@@ -303,6 +321,8 @@ def _format(res: RunResult) -> str:
         lines.append(f"  ! {w}")
     for p in res.problems:
         lines.append(f"  x {p}")
+    if res.pick:
+        lines.append(f"  picked by {res.pick.get('picked_by')} since {res.pick.get('picked_at')} ({res.pick.get('action')})")
     lines.append("")
     if res.hold:
         rest = HUMAN_HOLDS[HUMAN_HOLDS.index(res.hold):] if res.hold in HUMAN_HOLDS else [res.hold]
