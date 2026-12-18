@@ -38,11 +38,23 @@ PYTEST_FAMILY = (
     "parse_log_pytest_nebo",
 )
 
+# Parsers that key tests on the name verbatim from a one-line status mark, so a
+# synthetic line per ID is an exact round-trip too. parse_log_vitest reads
+# ``✓ <name>`` lines from ``--reporter=verbose`` output.
+VERBATIM_LINE = {
+    "parse_log_vitest": "\u2713 {tid}",
+}
+VERIFIED_PARSERS = PYTEST_FAMILY + tuple(VERBATIM_LINE)
 
-def _synthetic_log(test_ids: list[str]) -> str:
+
+def _synthetic_log(test_ids: list[str], parser_name: str = "parse_log_pytest") -> str:
     """One PASSED line per ID, in both name-first and status-first pytest forms,
-    so whichever shape the parser expects, a visible ID is seen."""
+    so whichever shape the parser expects, a visible ID is seen. Parsers in
+    VERBATIM_LINE get their own one-line form instead."""
     lines = []
+    if parser_name in VERBATIM_LINE:
+        fmt = VERBATIM_LINE[parser_name]
+        return "\n".join(fmt.format(tid=tid) for tid in test_ids) + "\n"
     for tid in test_ids:
         lines.append(f"{tid} PASSED")
         lines.append(f"PASSED {tid}")
@@ -139,18 +151,18 @@ def grading_id_problems(task_dir: str | Path, python: str | None = None) -> list
         return probs
 
     try:
-        parsed = _run_grader(parser_path, cfg_path, _synthetic_log(ids), python)
+        parsed = _run_grader(parser_path, cfg_path, _synthetic_log(ids, parser_name), python)
     except RuntimeError as e:
         probs.append(f"could not run the grader to validate IDs: {e}")
         return probs
 
     seen = {t.get("name") for t in parsed.get("tests", []) if isinstance(t, dict)}
 
-    if parser_name not in PYTEST_FAMILY:
+    if parser_name not in VERIFIED_PARSERS:
         # Can't prove a miss without false positives; surface it, don't block hard.
         probs.append(
             f"grading-ID linter does not yet verify log_parser {parser_name!r} "
-            f"(only {', '.join(PYTEST_FAMILY)}); check F2P/P2P IDs by hand"
+            f"(only {', '.join(VERIFIED_PARSERS)}); check F2P/P2P IDs by hand"
         )
         return probs
 
