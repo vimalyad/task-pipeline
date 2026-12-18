@@ -42,7 +42,41 @@ always become desk items.
 | `pipeline helix feedback --task <label> [--checks <file>] [--feedback <file>]` | Normalize saved results to human-only desk items on stdout, entirely offline. |
 | `pipeline helix ideas` | Ranks cached seeded ideas from the data dir. |
 | `pipeline helix status` | Read-only `helix status`, account IDs masked. |
-| `pipeline helix claim|upload|submit <ref> [--approved]` | Desk items unless a person approves that exact call; claim and submit stay desk items. |
+| `pipeline helix claim|upload|submit <ref> [--approved]` | Desk items unless a person approves that exact call; claim and submit stay desk items. `claim` first picks the idea (see Picks). |
+| `pipeline helix release <ref> [--by NAME] [--note TEXT] [--force]` | Drops a pick. Only its picker can release it unless `--force` is given (the release is logged as forced). |
+| `pipeline helix picks [--log N] [--json]` | Who picked which idea or PR and since when, plus the last N lines of the pick log. |
+
+### Picks
+
+A task is one seeded idea, which means one upstream PR. Picking marks it as yours so that two people don't claim or
+build the same one. Every pick path calls the same function, `swe.picks.pick()`:
+
+| Path | Source in the log | Picker |
+| --- | --- | --- |
+| `pipeline helix claim <idea>` | `cli:claim` | `--by NAME`, else `$PIPELINE_PICKER`, else `user@host` |
+| `pipeline helix build <pr>` (through `swe.run.run`) | `cli:build` | the same as `claim` |
+| `POST /api/swe/build {pr, picked_by?, force?}` (the dashboard's SWE page) | `dashboard:swe-build`, then `worker:swe-build` when the activity starts | the "Your name" field, else the actor (`human (dashboard)`, or `mcp:<client>`) |
+
+- **Key.** The PR identity `owner/repo#num`. An idea's file name, its slug, its PR URL and `owner/repo#num` all resolve to
+  the same key through the cached ideas in `<data>/ideas/`. A ref that matches no PR and no cached idea becomes
+  `idea:<ref>`.
+- **Conflicts.** If someone else already holds the pick, the new pick is refused and the refusal is logged. The CLI
+  exits 3, the API answers 409 with `{error, mark}`, and a build stops before `resolve`. `--force-pick` (CLI) or
+  `{force: true}` (API) takes the pick over, and the log records it as a `takeover` together with the previous holder.
+  If the same person picks again, the log records a `repick` and the original time is kept. Resuming a build is not a
+  pick.
+- **Release.** Use `pipeline helix release`, `POST /api/swe/picks/release {ref, picked_by?, force?, note?}`, or the
+  Release button on the dashboard (which asks for confirmation and forces the release when you are not the picker).
+- **Where it shows.** The SWE page's "Picked" card, `GET /api/swe/picks?limit=` (`{marks, log}`), `pipeline helix picks`,
+  and the Picked column in `pipeline helix ideas`, `ranked.md` and `ranked.json` (`picked`).
+- **Storage.** Picks live in the swe data dir, next to the other ledgers: `<data>/picks/marks.json` holds the current
+  marks and is rewritten atomically under an `flock`. `<data>/picks/picks.jsonl` is append-only, with one line for each
+  `pick`, `repick`, `refused`, `takeover`, `release` and `release_refused`. Each line has `ts` (UTC ISO), `action`,
+  `key`, `picker`, `source`, `identity` (names and ids only: user, host, pid, ssh client address, actor, client IP,
+  request id), `task` (ref, idea slug, file and title), `context`, plus `held_by` or `previous` and `note` where they
+  apply. Token-shaped strings are masked, and the code never reads a secret. The API never writes these files. It
+  runs `python -m pipeline_worker.swe.picks` (JSON in, JSON out) with `PIPELINE_SWE_DATA=<data-dir>/helix`, so the
+  module writes where `GET /api/swe/picks` reads.
 
 ### Offline feedback intake
 

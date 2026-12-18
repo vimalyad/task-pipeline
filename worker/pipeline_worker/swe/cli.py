@@ -8,6 +8,10 @@
   feedback   report saved checks and review points offline
   status     read-only `helix status`
   claim / upload / submit   through platforms.call(): desk items unless --approved is given by a person
+  release    drop your pick of a task                         picks    who picked what, and the pick log
+
+Picks (swe.picks): `claim` and `build` mark the idea / PR as picked by you (--by NAME, else $PIPELINE_PICKER, else
+user@host) and log it; someone else's pick refuses them (exit 3) unless --force-pick takes it over.
 
 `build` and the dashboard's POST /api/swe/build run the same driver (swe.run); see docs/helix-swe.md.
 """
@@ -46,6 +50,13 @@ def _engine(name: str, approved: bool = False):
     return make_engine(name)
 
 
+def _pick_kwargs(a, source: str) -> dict:
+    """picks.pick() keyword arguments for this CLI call: who (--by, $PIPELINE_PICKER or user@host) and from where."""
+    from . import picks
+    return {"by": picks.cli_picker(a.by), "source": source, "identity": picks.cli_identity(),
+            "context": {"command": a.command}, "force": bool(getattr(a, "force_pick", False))}
+
+
 def cmd_build(a) -> int:
     from . import run as swe_run, runner as swe_runner
     out = Path(a.out).expanduser().resolve()
@@ -54,11 +65,14 @@ def cmd_build(a) -> int:
                        oracle=None if a.no_oracle else swe_runner.oracle,
                        make_engine=(lambda: engine) if engine else None, gold_repeats=a.gold_repeats,
                        aim_p2p=a.aim_p2p, growth_rounds=0 if a.no_growth else 4, docstrings=not a.no_docstrings,
-                       ledger_path=Path(a.ledger).expanduser() if a.ledger else None)
+                       ledger_path=Path(a.ledger).expanduser() if a.ledger else None,
+                       pick={**_pick_kwargs(a, "cli:build"), "context": {"command": "build", "out": str(out)}})
     res = swe_run.run(a.pr, workdir=out.parent, driver=d, profile=_profile(), task_dir=out, task=a.task)
     print(res.to_json() if a.json else swe_run._format(res))
     if res.task_dir:
         print(f"build record: {swe_run.state_path(Path(res.task_dir))}")
+    if any(p.startswith("pick refused:") for p in res.problems):
+        return 3
     return 0 if res.ok else 1
 
 
@@ -131,15 +145,18 @@ def cmd_desk(a) -> int:
 
 
 def cmd_ideas(a) -> int:
-    from . import ideas
+    from . import ideas, picks
     from .github import GitHub
     gh = GitHub(offline=a.offline, max_requests=a.max_requests)
     scores = ideas.rank(Path(a.ideas_dir).expanduser(), gh)
+    marks = {m["key"]: m for m in picks.current()}
     out = Path(a.out).expanduser()
     out.mkdir(parents=True, exist_ok=True)
-    write_json(out / "ranked.json", ideas.to_json(scores))
-    (out / "ranked.md").write_text("# Seeded ideas, ranked\n\n" + ideas.table(scores))
-    print(ideas.table(scores, a.top))
+    write_json(out / "ranked.json", ideas.to_json(scores, marks))
+    (out / "ranked.md").write_text("# Seeded ideas, ranked\n\n" + ideas.table(scores, marks=marks))
+    print(ideas.table(scores, a.top, marks=marks))
+    if marks:
+        print(f"{len(marks)} picked (pipeline helix picks); pick one with: pipeline helix claim <idea>")
     print(f"{len(scores)} ideas; {gh.requests_made} GitHub requests; full table: {out / 'ranked.md'}")
     return 0
 
@@ -147,9 +164,18 @@ def cmd_ideas(a) -> int:
 def cmd_action(a) -> int:
     """claim / upload / submit. Without --approved these only produce the desk item; with it, a person has approved
     this exact call and the connector runs it if it can (claim and submit exist only on the website)."""
-    from . import desk
+    from . import desk, picks
     cap = Capability(a.command)
     ref = a.ref
+    if a.command == "claim":
+        # claiming is picking: mark the idea as yours (or stop at someone else's pick) before the desk item
+        try:
+            got = picks.pick(ref, **_pick_kwargs(a, "cli:claim"))
+        except picks.PickConflict as e:
+            print(f"pick refused: {e}", file=sys.stderr)
+            return 3
+        print(f"picked {got['key']} for {got['mark']['picked_by']} since {got['mark']['picked_at']} ({got['action']})",
+              file=sys.stderr)
     target = Path(ref) if a.command == "upload" else ref
     out = call(_connector(), cap, target, actions=_profile().actions, approved=a.approved, target=str(ref))
     if out.done:
@@ -159,6 +185,40 @@ def cmd_action(a) -> int:
     desk.record(task, out.desk_item)
     print(json.dumps(out.desk_item.to_dict(), indent=2))
     return 2
+
+
+def cmd_release(a) -> int:
+    from . import picks
+    try:
+        got = picks.release(a.ref, by=picks.cli_picker(a.by), source="cli:release", identity=picks.cli_identity(),
+                            note=a.note or "", force=a.force)
+    except picks.PickConflict as e:
+        print(f"release refused: {e}", file=sys.stderr)
+        return 3
+    if got["action"] == "not_picked":
+        print(f"{got['key']} is not picked")
+        return 1
+    print(f"released {got['key']} (picked by {got['mark'].get('picked_by')} since {got['mark'].get('picked_at')})")
+    return 0
+
+
+def cmd_picks(a) -> int:
+    from . import picks
+    marks, log = picks.current(), picks.history(a.log)
+    if a.json:
+        print(json.dumps({"marks": marks, "log": log}, indent=2, default=str))
+        return 0
+    if not marks:
+        print("nothing is picked")
+    for m in marks:
+        title = (m.get("task") or {}).get("title") or (m.get("task") or {}).get("idea") or ""
+        print(f"{m['key']}  PICKED by {m.get('picked_by')} since {m.get('picked_at')} via {m.get('source')}"
+              + (f"  {title[:70]}" if title else ""))
+    if a.log:
+        print(f"\nlast {len(log)} log entries ({picks.log_path()}):")
+        for r in log:
+            print(f"  {r.get('ts')}  {r.get('action'):<15} {r.get('key')}  {r.get('picker')}  via {r.get('source')}")
+    return 0
 
 
 def cmd_feedback(a) -> int:
@@ -197,6 +257,8 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--no-oracle", action="store_true")
     s.add_argument("--ledger", help="PR-identity ledger (default: the live one in the data store)")
     s.add_argument("--json", action="store_true")
+    s.add_argument("--by", help="who picks this PR (default: $PIPELINE_PICKER, else user@host)")
+    s.add_argument("--force-pick", action="store_true", help="take the PR over from someone else's pick (logged)")
     s.set_defaults(fn=cmd_build)
 
     s = sub.add_parser("resume", help="QC with the accepted media and the next human hold")
@@ -263,7 +325,22 @@ def parser() -> argparse.ArgumentParser:
         s = sub.add_parser(name, help=f"{name} ({what}): a desk item unless --approved")
         s.add_argument("ref")
         s.add_argument("--approved", action="store_true", help="a person approved this exact call")
+        if name == "claim":
+            s.add_argument("--by", help="who picks this idea (default: $PIPELINE_PICKER, else user@host)")
+            s.add_argument("--force-pick", action="store_true", help="take the idea over from someone else's pick (logged)")
         s.set_defaults(fn=cmd_action)
+
+    s = sub.add_parser("release", help="drop the pick of an idea or PR (only its picker, unless --force)")
+    s.add_argument("ref", help="the idea, PR URL or owner/repo#num that was picked")
+    s.add_argument("--by", help="who releases (default: $PIPELINE_PICKER, else user@host)")
+    s.add_argument("--note", help="why (logged)")
+    s.add_argument("--force", action="store_true", help="release someone else's pick (logged)")
+    s.set_defaults(fn=cmd_release)
+
+    s = sub.add_parser("picks", help="who picked which idea / PR, and the pick log")
+    s.add_argument("--log", type=int, default=20, help="how many log entries to show (0: none)")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_picks)
 
     s = sub.add_parser("status", help="read-only helix status (account IDs masked)")
     s.add_argument("task_dir", nargs="?")

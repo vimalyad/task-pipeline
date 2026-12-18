@@ -283,16 +283,32 @@ def rank(ideas_dir: Path, gh: GitHub) -> list[Score]:
     return scores
 
 
-def table(scores: list[Score], limit: int | None = None) -> str:
-    rows = ["| # | Score | Idea | Lang / runner | Licence | Size MB | Media | Screening |",
-            "|---|---|---|---|---|---|---|---|"]
+def _mark(s: Score, marks: dict | None) -> dict | None:
+    """The pick mark on an idea (swe.picks keys ideas by their fix PR, else by slug)."""
+    if not marks:
+        return None
+    from .dedup import pr_identity
+    return marks.get(pr_identity(s.pr_url or "") or "") or marks.get(f"idea:{s.slug}")
+
+
+def table(scores: list[Score], limit: int | None = None, marks: dict | None = None) -> str:
+    """Markdown table; ``marks`` (swe.picks marks by key) adds who picked each idea and since when."""
+    rows = ["| # | Score | Idea | Lang / runner | Licence | Size MB | Media | Screening | Picked |",
+            "|---|---|---|---|---|---|---|---|---|"]
     for i, s in enumerate(scores[:limit] if limit else scores, 1):
         flag = "" if s.eligible else " (not eligible)"
+        m = _mark(s, marks)
+        picked = f"PICKED by {m.get('picked_by')} since {m.get('picked_at')}" if m else ""
         rows.append(f"| {i} | {s.score}{flag} | [{s.slug}]({s.pr_url}) {s.title.split(':', 1)[-1].strip()[:70]} | "
                     f"{s.language or '?'} / {s.runner or '?'} | {s.license or '?'} | "
-                    f"{'' if s.repo_size_mb is None else s.repo_size_mb} | {s.media_kind} | {s.screening} |")
+                    f"{'' if s.repo_size_mb is None else s.repo_size_mb} | {s.media_kind} | {s.screening} | {picked} |")
     return "\n".join(rows) + "\n"
 
 
-def to_json(scores: list[Score]) -> list[dict]:
-    return [asdict(s) for s in scores]
+def to_json(scores: list[Score], marks: dict | None = None) -> list[dict]:
+    out = []
+    for s in scores:
+        m = _mark(s, marks)
+        out.append({**asdict(s), "picked": ({k: m.get(k) for k in ("key", "picked_by", "picked_at", "source")}
+                                            if m else None)})
+    return out
