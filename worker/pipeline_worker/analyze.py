@@ -1,5 +1,5 @@
 """Turns every finished trial into a finding with one model call (stage "analyze": engine api): on BetterRate, or through
-the gateway with the `anthropic` SDK when the stage's provider is "gateway".
+the gateway when the stage's provider is "gateway".
 
 G08: best-effort and non-blocking. The HTTP call runs in a thread, the activity heartbeats after each trial, and each
 finding has a deterministic id (job, trial, kind), so a retried activity never duplicates findings. The workflow ignores
@@ -44,7 +44,7 @@ def _log_tail(job: str, trial: str) -> str:
 
 
 def _ask_gateway(prompt: str, family_id: str, version: int, model: str, effort) -> dict | None:
-    """One SDK call through the gateway (not BetterRate spend: no reservation; the cost is a list-price estimate)."""
+    """One call through the gateway (not BetterRate spend: no reservation; the cost is a list-price estimate)."""
     try:
         r = gateway.complete(prompt, model=model, effort=effort or "low", timeout_s=90)
     except gateway.CallFailed:

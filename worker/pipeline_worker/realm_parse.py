@@ -10,7 +10,7 @@ Rules (enforced after the model, whatever it returns):
   output is validated against the text.
 
 Engine: [stages.parse] (default api gpt-5.4-mini on BetterRate) with a budget reservation; with provider "gateway" the call goes
-through the gateway with the `anthropic` SDK (no reservation: not BetterRate spend). Engine "none" or dry-run families (mock) use the
+through the gateway (no reservation: not BetterRate spend). Engine "none" or dry-run families (mock) use the
 deterministic rules below only. Usage: JSON on stdin {family_id, text, mock, stage}; one JSON line on stdout.
 The call is archived as data/store/agents/<fid>/parse-v0-<stamp>-api.jsonl (-api-gateway.jsonl through the gateway; + .prompt.md)
 and emits agent.finished / cost.recorded.

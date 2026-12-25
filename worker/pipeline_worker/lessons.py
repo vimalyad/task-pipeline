@@ -2,7 +2,7 @@
 
 A. Review findings (Micro1 review points, results and outcomes; our QC reports that end HOLD or FAIL; a family ending) are
    turned by an extractor ([lessons] model) into short imperative rules with a taxonomy, an example and source links, merged
-   with the existing lessons instead of duplicated. With [lessons] provider = "gateway" the extractor is one SDK call
+   with the existing lessons instead of duplicated. With [lessons] provider = "gateway" the extractor is one call
    through the gateway (the prompt carries everything; nothing to run). Otherwise it is `codex` on BetterRate in the bubblewrap
    sandbox with Codex's own --sandbox workspace-write, an empty scratch folder and the prompt on stdin (never
    --dangerously-bypass-approvals-and-sandbox). Every new lesson is PROPOSED (lesson.proposed); nothing takes effect until a
@@ -228,7 +228,7 @@ async def codex_json(prompt: str, *, owner: str, family_id: str | None, role: st
 
 def gateway_json(prompt: str, *, owner: str, family_id: str | None, role: str, version: int | None, key: str, model: str,
                  effort: str, kind: str, timeout_s: float) -> dict:
-    """One `anthropic` SDK call through the gateway that answers with a JSON object containing `key` ([lessons] provider =
+    """One call through the gateway that answers with a JSON object containing `key` ([lessons] provider =
     "gateway"). Not BetterRate spend (no reservation); the list-price estimate is recorded. Transcript and prompt are stored
     under data/store/agents/<owner>/ like the `codex` runs."""
     from . import agents, gateway

@@ -343,7 +343,7 @@ pipeline is running).
   `127.0.0.1:8081`; the public ngrok URL answers; holds older than 30 min (not `user`; `usage_limit` only once Claude is no longer
   limited); a family with no event for more than 60 min and no live agent/Harbor process; error lines in the pipeline journals;
   BetterRate spend against the cap and whether BetterRate accepts the key (a free model list); the Claude-limit flag.
-- *Step 2 (only when something is wrong)*: with `[health] provider = "gateway"` one SDK call through the model gateway (`[health] model`,
+- *Step 2 (only when something is wrong)*: with `[health] provider = "gateway"` one call through the model gateway (`[health] model`,
   `claude-opus-5-5`, effort low); otherwise `codex` with `[health] model` (gpt-6.1-sol, BetterRate) with `--sandbox workspace-write`
   (never `--dangerously-bypass-approvals-and-sandbox`), prompt on stdin, reasoning effort low, in an empty scratch folder, with the
   check output and the logs; it answers JSON `{diagnosis, actions, needs_human}`. Capped at `run_cap_usd` ($0.50, reserved
@@ -388,7 +388,7 @@ Backups of every file this changed: `data/backups/lessons-20261130T191103/` (pat
 **Lessons (A).** Review findings become rules the agents follow, and the same mistakes are flagged when they come back.
 - *Capture and extract*: `pipeline-lessons.timer` (every 10 min) runs `python -m pipeline_worker.lessons tick`. New trigger events
   since its watermark (`data/lessons/state.json`; the first tick only arms it): `qc.completed` with HOLD or FAIL, `micro1.point`,
-  `micro1.results`, `micro1.outcome` and `family.final`. Per family, an extractor (`[lessons] model`: one SDK call through the model gateway with `[lessons] provider = "gateway"`, else `codex` on BetterRate)
+  `micro1.results`, `micro1.outcome` and `family.final`. Per family, an extractor (`[lessons] model`: one call through the model gateway with `[lessons] provider = "gateway"`, else `codex` on BetterRate)
   turns the findings into short imperative rules. Each rule has a taxonomy (realism, data_licence, instruction_clarity, leakage,
   verifier, scope_fairness, difficulty_calibration, packaging, other), an example and source links, and is merged into an existing
   lesson instead of duplicating it.
