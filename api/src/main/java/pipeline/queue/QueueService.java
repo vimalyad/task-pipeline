@@ -33,7 +33,7 @@ import java.util.function.BooleanSupplier;
 public class QueueService {
     private static final Logger log = LoggerFactory.getLogger(QueueService.class);
     public static final String MAX_ACTIVE_KEY = "max_active_families";
-    public static final int MAX_ACTIVE_DEFAULT = 1, MAX_ACTIVE_LIMIT = 5;
+    public static final int MAX_ACTIVE_DEFAULT = 1, MAX_ACTIVE_LIMIT = 8;
     /** Postgres session advisory-lock key held while a start decision is made (scheduler and start-now). */
     private static final long START_LOCK_KEY = 727_002L;
     private static final Set<String> DONE_STATUSES = Set.of("final", "failed", "dropped", "rejected");

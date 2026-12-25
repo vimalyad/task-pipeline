@@ -27,7 +27,7 @@ import {
 import { ConfirmButton, Details, EmptyState, ErrorState, LoadingRows, NotAvailable, PageHeader, SectionTitle } from "@/components/common";
 import { Markdown } from "@/components/markdown";
 
-const MAX_SLOTS = 5;
+const MAX_SLOTS = 8;
 const isQueued = (x: Row) => !x.status || x.status === "queued";
 const hasLicenceFlag = (x: Row) => "licence_confirmed" in x;
 const needsLicence = (x: Row) => (hasLicenceFlag(x) ? !x.licence_confirmed : /^\s*LICENCE CHECK PENDING/i.test(String(x.notes || "")));
