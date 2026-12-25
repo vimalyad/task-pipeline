@@ -3,7 +3,9 @@
 A stage or loop whose provider is "gateway" ([stages.<name>] provider, [lessons] provider, [health] provider) runs through it:
 - a `claude` CLI run gets ANTHROPIC_BASE_URL and ANTHROPIC_AUTH_TOKEN for that run only: through the sandbox's per-run
   secrets file, or the environment of that one process when the sandbox is off;
-- a single-call step (analyze, parse, lessons, health) uses the `anthropic` SDK against the same URL and token (complete()).
+- a single-call step (analyze, parse, lessons, health) is one `claude -p` turn without tools, with the same URL and token
+  (complete()). Not the `anthropic` SDK: the gateway's Claude accounts are subscriptions, which refuse plain API calls, so
+  an SDK call only worked while the key's profile also had a Codex account.
 GATEWAY_OPENAI_BASE_URL is never used (it needs a separate key).
 
 The URL and token are read from the env file on every use (a quick-tunnel URL changes when the tunnel restarts). They are
@@ -13,6 +15,10 @@ answer with a different model than the one being measured: harbor_runs builds th
 import json
 import os
 import re
+import shutil
+import signal
+import subprocess
+import tempfile
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -143,7 +149,14 @@ def leaks(env: dict) -> list[str]:
     return sorted(k for k in env if k not in kept)
 
 
-# ---------------------------------------------------------------------------------------------- one SDK call
+# ---------------------------------------------------------------------------------------------- one call
+MAX_RETRIES = 2      # the CLI's own default would keep a rejected call going for minutes
+STATUS_KINDS = {400: "bad_request", 401: "auth", 403: "permission", 404: "not_found", 413: "too_large", 429: "rate_limit",
+                529: "overloaded"}
+CONNECTION_RE = re.compile(r"Connection error|ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|fetch failed|Unable to connect", re.I)
+NO_TOOLS_SYSTEM = "Answer the user's message directly, in the format it asks for."
+
+
 @dataclass
 class Reply:
     text: str
@@ -154,10 +167,27 @@ class Reply:
     request_id: str | None = None
 
 
-def client(timeout_s: float = 120.0, max_retries: int = 2):
-    import anthropic
-    url, token = credentials()
-    return anthropic.Anthropic(base_url=url, auth_token=token, timeout=timeout_s, max_retries=max_retries)
+def call_argv(model: str, effort: str, system: str | None) -> list[str]:
+    """One turn, text in and text out: no tools, MCP servers, skills, settings files or saved session."""
+    return ["claude", "-p", "--output-format", "json", "--model", model, "--effort", sdk_effort(effort), "--tools", "",
+            "--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "", "--no-session-persistence",
+            "--system-prompt", system or NO_TOOLS_SYSTEM]
+
+
+def _run_cli(argv: list[str], prompt: str, env: dict, cwd: str, timeout_s: float) -> tuple[int, str, str]:
+    """The prompt goes in on stdin, never on the command line. The whole process group is killed on a timeout."""
+    p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
+                         cwd=cwd, start_new_session=True)
+    try:
+        out, err = p.communicate(prompt, timeout=timeout_s)
+        return p.returncode, out, err
+    finally:
+        if p.poll() is None:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            p.communicate()
 
 
 def _log(f, **rec):
@@ -167,72 +197,70 @@ def _log(f, **rec):
 
 
 def complete(prompt: str, *, model: str = DEFAULT_MODEL, system: str | None = None, effort: str = "low",
-             max_tokens: int = 16000, timeout_s: float = 120.0, transcript: Path | None = None, _client=None) -> Reply:
-    """One Messages call through the gateway. Returns the reply text; raises CallFailed when there is no usable answer
+             max_tokens: int = 16000, timeout_s: float = 120.0, transcript: Path | None = None) -> Reply:
+    """One question through the gateway. Returns the reply text; raises CallFailed when there is no usable answer
     (the stop reason is checked before the content is read). transcript: a new JSONL file with the request and the outcome."""
-    import anthropic
     f = None
     if transcript is not None:
         Path(transcript).parent.mkdir(parents=True, exist_ok=True)
         f = open(transcript, "x", encoding="utf-8")
+    home = None
+
+    def fail(kind: str, message: str, status: int | None = None, rid: str | None = None, **more):
+        _log(f, type="error", kind=kind, status=status, message=message[:500], request_id=rid, **more)
+        return CallFailed(kind, message[:500], status, rid)
     try:
-        messages = [{"role": "user", "content": prompt}]
         _log(f, type="request", provider=PROVIDER, model=model, effort=sdk_effort(effort), max_tokens=max_tokens,
-             system=system, messages=messages)
+             system=system, messages=[{"role": "user", "content": prompt}])
         t0 = time.time()
-        kw = {"system": system} if system else {}
         try:
-            c = _client or client(timeout_s)
-            msg = c.messages.create(model=model, max_tokens=max_tokens, messages=messages,
-                                    output_config={"effort": sdk_effort(effort)}, **kw)
+            creds = run_env()
         except Unavailable as e:
-            _log(f, type="error", kind="unavailable", message=str(e))
-            raise CallFailed("unavailable", str(e)) from e
-        except anthropic.APIStatusError as e:
-            kind = _status_kind(e)
-            rid = getattr(e, "request_id", None)
-            _log(f, type="error", kind=kind, status=e.status_code, message=str(e.message)[:500], request_id=rid)
-            raise CallFailed(kind, str(e.message)[:500], e.status_code, rid) from e
-        except anthropic.APITimeoutError as e:
-            _log(f, type="error", kind="timeout", message=str(e)[:300])
-            raise CallFailed("timeout", str(e)[:300]) from e
-        except anthropic.APIConnectionError as e:
-            _log(f, type="error", kind="connection", message=str(e)[:300])
-            raise CallFailed("connection", str(e)[:300]) from e
-        u = msg.usage
-        tin = int(u.input_tokens or 0) + int(getattr(u, "cache_read_input_tokens", 0) or 0) \
-            + int(getattr(u, "cache_creation_input_tokens", 0) or 0)
-        tout = int(u.output_tokens or 0)
-        rid = getattr(msg, "_request_id", None)
-        if msg.stop_reason == "refusal":
-            sd = getattr(msg, "stop_details", None)
-            why = f"category {getattr(sd, 'category', None)}: {getattr(sd, 'explanation', '') or ''}".strip()
-            _log(f, type="error", kind="refusal", stop_reason=msg.stop_reason, message=why[:500], request_id=rid,
-                 usage={"input": tin, "output": tout})
-            raise CallFailed("refusal", why[:500], 200, rid)
-        text = "".join(b.text for b in msg.content if getattr(b, "type", None) == "text")
-        _log(f, type="response", model=msg.model, stop_reason=msg.stop_reason, text=text, request_id=rid,
-             usage={"input": tin, "output": tout}, duration_s=round(time.time() - t0, 2))
-        if msg.stop_reason == "max_tokens":
-            raise CallFailed("max_tokens", f"the reply hit max_tokens ({max_tokens}) and is cut off", 200, rid)
+            raise fail("unavailable", str(e)) from e
+        # A home of its own: the host's `claude` login and settings are never used, and nothing else is passed on.
+        home = tempfile.mkdtemp(prefix="pl-claude-call-")
+        env = {"PATH": os.environ.get("PATH", ""), "HOME": home, "CLAUDE_CONFIG_DIR": home, "LANG": "C.UTF-8",
+               "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(max_tokens),
+               "CLAUDE_CODE_MAX_RETRIES": str(MAX_RETRIES), **creds}
+        try:
+            rc, out, err = _run_cli(call_argv(model, effort, system), prompt, env, home, timeout_s)
+        except subprocess.TimeoutExpired as e:
+            raise fail("timeout", f"no reply within {timeout_s:g}s") from e
+        except OSError as e:
+            raise fail("unavailable", f"the claude CLI did not start: {e}") from e
+        try:
+            msg = json.loads(out)
+            if not isinstance(msg, dict):
+                raise ValueError
+        except ValueError:
+            raise fail("status", f"claude exited with {rc} and no JSON result: {(err or out)[-300:]}") from None
+        text, stop = str(msg.get("result") or ""), str(msg.get("stop_reason") or "")
+        u = msg.get("usage") or {}
+        tin = sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+        tout = int(u.get("output_tokens") or 0)
+        rid = msg.get("session_id")
+        usage = {"input": tin, "output": tout}
+        status = msg.get("api_error_status")
+        if stop == "refusal":
+            raise fail("refusal", text or "the model refused", 200, rid, stop_reason=stop, usage=usage)
+        if stop == "max_tokens" or "output token maximum" in text:
+            raise fail("max_tokens", f"the reply hit max_tokens ({max_tokens}) and is cut off", 200, rid, usage=usage)
+        if msg.get("is_error") or rc != 0:
+            status = int(status) if status else None
+            kind = STATUS_KINDS.get(status) or ("server" if status and status >= 500 else "connection"
+                                               if status is None and CONNECTION_RE.search(text) else "status")
+            raise fail(kind, text or f"claude exited with {rc}", status, rid)
+        served = next(iter(msg.get("modelUsage") or {}), model)
+        _log(f, type="response", model=served, stop_reason=stop, text=text, request_id=rid, usage=usage,
+             duration_s=round(time.time() - t0, 2))
         if not text.strip():
-            raise CallFailed("empty", f"no text in the reply (stop_reason {msg.stop_reason})", 200, rid)
-        return Reply(text=text, model=msg.model or model, tokens_in=tin, tokens_out=tout, stop_reason=str(msg.stop_reason),
-                     request_id=rid)
+            raise fail("empty", f"no text in the reply (stop_reason {stop})", 200, rid)
+        return Reply(text=text, model=served, tokens_in=tin, tokens_out=tout, stop_reason=stop, request_id=rid)
     finally:
+        if home:
+            shutil.rmtree(home, ignore_errors=True)
         if f is not None:
             f.close()
-
-
-def _status_kind(e) -> str:
-    import anthropic
-    for cls, kind in ((anthropic.AuthenticationError, "auth"), (anthropic.PermissionDeniedError, "permission"),
-                      (anthropic.NotFoundError, "not_found"), (anthropic.RateLimitError, "rate_limit"),
-                      (anthropic.BadRequestError, "bad_request"), (anthropic.OverloadedError, "overloaded"),
-                      (anthropic.InternalServerError, "server")):
-        if isinstance(e, cls):
-            return kind
-    return "status"
 
 
 def cost_usd(model: str, tokens_in: int, tokens_out: int) -> float:

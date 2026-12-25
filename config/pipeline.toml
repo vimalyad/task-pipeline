@@ -136,7 +136,7 @@ model = "claude-opus-5-5"
 fallback = ["claude:opus", "codex:gpt-6.1-sol"]
 timeout_min = 30
 
-# Trial analysis: one model call per finished trial (engine api; through the gateway, one SDK call, effort low).
+# Trial analysis: one model call per finished trial (engine api; through the gateway, one call, effort low).
 [stages.analyze]
 engine = "api"
 provider = "gateway"
@@ -189,7 +189,7 @@ probe_every_min = 15
 failover = true
 
 # Health agent (limitfb): pipeline-health.timer fires every 5 minutes; a check runs every every_min. A model diagnoses only
-# when a deterministic check fails, capped per run and per UTC day: one SDK call through the gateway (provider = "gateway"),
+# when a deterministic check fails, capped per run and per UTC day: one call through the gateway (provider = "gateway"),
 # or `codex` on BetterRate (--sandbox workspace-write) with provider "". A saved settings version that sets model without
 # provider means BetterRate.
 [health]
@@ -216,7 +216,7 @@ in_per_m = 1.25
 out_per_m = 10.0
 
 # Lessons build (2026-12-01). The pipeline-lessons.timer tick (every 10 min) turns new QC HOLD/FAIL reports, Micro1 points /
-# results / outcomes and family ends into PROPOSED lessons (an extractor: one SDK call through the gateway with provider =
+# results / outcomes and family ends into PROPOSED lessons (an extractor: one call through the gateway with provider =
 # "gateway", else `codex` on BetterRate, sandboxed, prompt on stdin); only a human approves them (dashboard Lessons page).
 # Approved lessons go into the agents' prompts and the QC checklist. The same tick marks zero-pass versions as Hard candidates
 # and writes the zero-pass analysis (same provider, cheap effort).

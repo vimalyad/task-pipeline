@@ -5,7 +5,7 @@ than 30 minutes, stages with no event for more than 60 minutes and no live agent
 key and spend against the cap, and the Claude-limit flag.
 Step 2 (only when something is wrong): Codex (`[health] model`, default gpt-6.1-sol on BetterRate, `--sandbox workspace-write`,
 never --dangerously-bypass-approvals-and-sandbox, prompt on stdin) diagnoses from the check output plus logs and proposes
-actions as JSON. With [health] provider = "gateway" the diagnosis is one SDK call through the gateway instead. Capped at [health] run_cap_usd ($0.50) per run and day_cap_usd ($8) per UTC day; at the cap the model step
+actions as JSON. With [health] provider = "gateway" the diagnosis is one call through the gateway instead. Capped at [health] run_cap_usd ($0.50) per run and day_cap_usd ($8) per UTC day; at the cap the model step
 is skipped and the problem is a notification.
 Step 3: only actions on the ALLOWLIST run (restart a failed pipeline-* service; retry_stage or release an error/usage_limit
 hold, at most 2 per family per 24 h). Everything else (dropping, editing, settings, budgets, max_active, the global pause,
@@ -406,7 +406,7 @@ def extract_json(text: str) -> dict | None:
 
 
 def run_gateway(prompt: str, cfg: dict) -> dict:
-    """The diagnosis as one SDK call through the gateway ([health] provider = "gateway"). Same result shape as run_codex."""
+    """The diagnosis as one call through the gateway ([health] provider = "gateway"). Same result shape as run_codex."""
     from . import agents, gateway
     model = str(cfg.get("model") or gateway.DEFAULT_MODEL)
     stamp = _now().strftime("%Y%m%dT%H%M%S")
