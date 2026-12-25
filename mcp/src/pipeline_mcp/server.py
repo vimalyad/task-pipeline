@@ -1478,14 +1478,14 @@ async def set_licence_confirmed(ctx: Context, queue_id: str, confirmed: bool, co
 
 @tool("guarded", "Set max active families (guarded)")
 async def set_max_active(ctx: Context, n: int, confirm: bool = False) -> str:
-    """Set how many families may run at once (1-5; POST /api/settings/max-active {"value": n}). Raising it can start
+    """Set how many families may run at once (1-8; POST /api/settings/max-active {"value": n}). Raising it can start
     more paid work when not paused. Guarded: dry run without confirm=true."""
     try:
         n = int(n)
     except (TypeError, ValueError):
-        return {"error": "n must be an integer from 1 to 5"}
-    if not 1 <= n <= 5:
-        return {"error": "n must be an integer from 1 to 5"}
+        return {"error": "n must be an integer from 1 to 8"}
+    if not 1 <= n <= 8:
+        return {"error": "n must be an integer from 1 to 8"}
     if not confirm:
         _, q = await get("/api/queue")
         cur = q.get("max_active") if isinstance(q, dict) else None
@@ -1542,9 +1542,9 @@ def _validate_stages(merged: dict, rounds: Any, mode: Any) -> list[str]:
             problems.append(f"stages.{name}.effort must be one of {sorted(EFFORTS)} (or null)")
     try:
         if not 1 <= int(rounds) <= 5:
-            problems.append("hardening_rounds must be an integer from 1 to 5")
+            problems.append("hardening_rounds must be an integer from 1 to 8")
     except (TypeError, ValueError):
-        problems.append("hardening_rounds must be an integer from 1 to 5")
+        problems.append("hardening_rounds must be an integer from 1 to 8")
     if mode not in MODES:
         problems.append(f"hardening_mode must be one of {list(MODES)}")
     return problems

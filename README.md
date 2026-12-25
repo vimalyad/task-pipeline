@@ -156,7 +156,7 @@ are active; unconfirmed items are skipped and keep their position. An active fam
   after it; on startup and hourly the API marks a family with no Temporal workflow as failed (orphan). Then `queue.started` records the
   family id.
 - **Events.** `queue.added`, `queue.moved`, `queue.removed` and `queue.started`, projected into the `approach_queue` table. Queued items
-  always have contiguous positions 1..n. `settings.changed` with key `max_active_families` sets the limit (1 to 5, default 1).
+  always have contiguous positions 1..n. `settings.changed` with key `max_active_families` sets the limit (1 to 8, default 1).
 - **API** (needs login): `GET /api/queue` (queued items in order, plus `max_active` and `active`; `?all=1` also shows started and removed
   items; every item has `resume_from`), `POST /api/queue` `{title, domain, target_tier, brief, notes?, dataset_urls?, licence?, source?,
   resume_from?}`, `POST /api/queue/{id}/resume-from` `{"path": "..."|null}` (event `queue.resume_from`),
