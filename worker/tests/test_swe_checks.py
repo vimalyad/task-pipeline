@@ -171,7 +171,7 @@ def test_vitest_ids_round_trip_through_real_parser(tmp_path):
     tests = tmp_path / "tests"
     tests.mkdir()
     (tests / "log_parsers.py").write_text(TEMPLATE_PARSERS.read_text())
-    good = "src/a.test.ts > Suite > nested > does the thing"
+    good = "src/a.test.ts > Suite > nested > tree 40"
     (tests / "config.json").write_text(json.dumps({
         "log_parser": "parse_log_vitest", "fail_to_pass": [good], "pass_to_pass": [],
     }))
@@ -183,8 +183,8 @@ def test_vitest_id_the_parser_truncates_is_flagged(tmp_path):
     tests = tmp_path / "tests"
     tests.mkdir()
     (tests / "log_parsers.py").write_text(TEMPLATE_PARSERS.read_text())
-    # The parser strips a trailing duration, so this ID can never be matched.
-    bad = "src/a.test.ts > waits 50 ms"
+    # A multiline ID cannot round-trip through a line-based parser.
+    bad = "src/a.test.ts > first line\nsecond line"
     (tests / "config.json").write_text(json.dumps({
         "log_parser": "parse_log_vitest", "fail_to_pass": [bad], "pass_to_pass": [],
     }))

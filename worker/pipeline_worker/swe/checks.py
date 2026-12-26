@@ -42,7 +42,8 @@ PYTEST_FAMILY = (
 # synthetic line per ID is an exact round-trip too. parse_log_vitest reads
 # ``✓ <name>`` lines from ``--reporter=verbose`` output.
 VERBATIM_LINE = {
-    "parse_log_vitest": "\u2713 {tid}",
+    # Vitest emits a duration; without it the parser can strip a numeric name suffix.
+    "parse_log_vitest": "\u2713 {tid} 1ms",
 }
 VERIFIED_PARSERS = PYTEST_FAMILY + tuple(VERBATIM_LINE)
 
