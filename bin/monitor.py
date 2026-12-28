@@ -11,7 +11,7 @@ def sql(q): return subprocess.run(['sudo', '-u', 'postgres', 'psql', '-d', 'pipe
 now = datetime.datetime.now(datetime.timezone.utc)
 meta = get('/api/meta')
 print('time', now.strftime('%H:%M UTC'), '| paused', meta.get('global_paused'), '| max_active', meta.get('max_active_families'))
-svc = subprocess.run('for s in postgresql pipeline-kafka pipeline-temporal pipeline-api pipeline-worker pipeline-mcp pipeline-proxy pipeline-ngrok; do printf "%s=%s " $s $(systemctl is-active $s); done', shell=True, capture_output=True, text=True).stdout
+svc = subprocess.run('for s in postgresql pipeline-kafka pipeline-temporal pipeline-api pipeline-worker pipeline-mcp pipeline-proxy pipeline-tunnel; do printf "%s=%s " $s $(systemctl is-active $s); done', shell=True, capture_output=True, text=True).stdout
 bad = [x for x in svc.split() if not x.endswith('=active')]
 print('services', 'ALL OK' if not bad else 'DOWN: ' + ' '.join(bad))
 print('billed spend $' + sql("select round(coalesce(sum(usd),0)::numeric,2) from costs where billed"), '| reserved $' + (sql("select round(coalesce(sum(amount),0)::numeric,2) from budget_reservations where settled_at is null") or '?'))

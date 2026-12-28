@@ -392,7 +392,7 @@ async def build_version(inp: dict) -> dict:
     if (mode == "create" and not rinfo and dryrun_cfg(fid, ctx) is None and rvbuild.is_rv_family(fid)
             and not rvbuild.scaffolded(fid) and not any(vdir.iterdir())):
         try:
-            info = rvbuild.scaffold(fid, vdir)
+            info = await proc.in_thread(rvbuild.scaffold, fid, vdir, kind="rv scaffold")
         except Exception:
             for p in list(vdir.iterdir()):          # a half-made scaffold is ours alone: clear it so the retry starts clean
                 shutil.rmtree(p) if p.is_dir() and not p.is_symlink() else p.unlink()

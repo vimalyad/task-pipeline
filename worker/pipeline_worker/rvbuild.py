@@ -277,7 +277,7 @@ _EXPORT = ("import sys\nfrom pathlib import Path\nfrom rv.submission import writ
 def write_traces(fid: str, vdir: Path) -> dict:
     """rv's own export of this folder's opencode sessions and snapshots into <vdir>/.rv/ (earlier records are kept by rv)."""
     try:
-        out = _run([str(RV_PY), "-c", _EXPORT, str(vdir)], vdir, {"XDG_DATA_HOME": str(xdg_dir(fid))}, timeout=900)
+        out = _run([str(RV_PY), "-c", _EXPORT, str(vdir)], vdir, {"XDG_DATA_HOME": str(xdg_dir(fid))}, timeout=2700)
         m = re.search(r"RV_TRACES (\S+) (\d+)", out)
         return {"ok": bool(m) and int(m.group(2)) > 0, "sessions": int(m.group(2)) if m else 0, "path": m.group(1) if m else None}
     except Exception as e:   # reported, never hidden: the caller marks the step failed

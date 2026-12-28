@@ -9,6 +9,10 @@ install -d -o coder -g coder -m 0711 /srv/pipeline-sbx/runs
 install -d -o taskbot -g taskbot -m 0700 /srv/pipeline-sbx/cache
 install -o root -g root -m 0755 "$D/pipeline-sbx" /usr/local/sbin/pipeline-sbx
 install -o root -g root -m 0755 "$D/pipeline-sbx-net" /usr/local/sbin/pipeline-sbx-net
+if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ]; then
+  install -o root -g root -m 0644 "$D/pipeline-sbx-nested" /etc/apparmor.d/pipeline-sbx-nested
+  apparmor_parser -r /etc/apparmor.d/pipeline-sbx-nested
+fi
 TMP=$(mktemp)
 cat > "$TMP" <<'EOS'
 # The pipeline worker (coder) starts agent steps in the bubblewrap sandbox as taskbot through this helper only (G40).

@@ -436,3 +436,10 @@ The script runs four sets of checks:
 The fake host has a bare remote, a stub `gh`, `systemctl` and `pipeline-live`, and build, verify, quiet and health
 checks that can be made to pass or fail. Every `DEPLOY_*` variable points into the fake host. Guards on `PATH` make
 any accidental call of the real `sudo`, `systemctl`, `mount` or `umount` fail and get reported.
+
+## Hosts with a newer bubblewrap or Ubuntu 23.10+
+
+`deploy/sandbox/install.sh` handles both, so rerun it on a new host:
+
+- bubblewrap 0.5 and later creates the missing parent folders of a bind root-only when root starts it. `pipeline-sbx` creates them first, readable, so taskbot reaches the engines.
+- Ubuntu 23.10 and later forbids unprivileged user namespaces, which Codex needs for its own sandbox. The installer adds the AppArmor profile `pipeline-sbx-nested`, and only steps that run Codex get it. The host-wide restriction stays on.

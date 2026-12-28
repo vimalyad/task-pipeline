@@ -99,6 +99,7 @@ class Run:
         self.sync_back: list[tuple[int, Path]] = []
         self.kind, self.family_id = kind, family_id
         self.plain = False      # rv_build sessions: neutral home, host name and environment inside the sandbox
+        self.nested = False   # the engine starts its own bubblewrap inside (codex): the helper then allows user namespaces
 
     # ------------------------------------------------------------------ layout
     def add_rw(self, host: Path | None, dst: str | Path, *, copy: bool = True, sync: bool = True, delete: bool = True,
@@ -180,6 +181,7 @@ class Run:
     def setup_codex(self) -> str:
         """A minimal Codex config in the sandbox home: the BetterRate provider (name, base_url, wire_api, env_key) from the
         host config, no other settings and no key (the key is the env_key variable). Returns the env_key name."""
+        self.nested = True
         provider, table = "betterrate", {}
         try:
             host = tomllib.loads((HOME / ".codex" / "config.toml").read_text())
@@ -209,6 +211,7 @@ class Run:
         else:
             env = {**CACHE_ENV, **(env or {})}
         spec = {"argv": [str(a) for a in argv], "cwd": str(cwd), "rw": self.rw, "ro": self.ro, "net": bool(net),
+                "nested": bool(self.nested),
                 "path": path or AGENT_PATH, "env": env, "plain": bool(self.plain),
                 "env_from_caller": sorted((secrets or {}).keys())}
         (self.dir / "spec.json").write_text(json.dumps(spec, indent=1))

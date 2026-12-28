@@ -15,7 +15,7 @@ def sql(q): return subprocess.run(['sudo', '-u', 'postgres', 'psql', '-d', 'pipe
 
 def snap():
     s = {'tasks': {}, 'svc_bad': [], 'notif': [], 'err_ev': ''}
-    svc = subprocess.run('for s in postgresql pipeline-kafka pipeline-temporal pipeline-api pipeline-worker pipeline-mcp pipeline-proxy pipeline-ngrok; do printf "%s=%s " $s $(systemctl is-active $s); done', shell=True, capture_output=True, text=True).stdout
+    svc = subprocess.run('for s in postgresql pipeline-kafka pipeline-temporal pipeline-api pipeline-worker pipeline-mcp pipeline-proxy pipeline-tunnel; do printf "%s=%s " $s $(systemctl is-active $s); done', shell=True, capture_output=True, text=True).stdout
     s['svc_bad'] = [x for x in svc.split() if not x.endswith('=active')]
     try:
         s['spend'] = float(sql("select coalesce(sum(usd),0) from costs where billed") or 0)

@@ -202,6 +202,25 @@ async def run_logged(cmd: list[str], *, cwd: Path, env: dict, out_path: Path, ti
         unregister(proc.pid)
 
 
+async def in_thread(fn, *args, kind: str = "work", hb_every_s: float = 5.0):
+    """Runs blocking work in a thread while the event loop and this activity's heartbeat go on. Called directly, a long copy
+    or export would stop every other activity of the worker, and they would all lose their heartbeat and restart.
+    A cancellation waits for the work to end first, so nothing it still uses is deleted under it."""
+    task = asyncio.ensure_future(asyncio.to_thread(fn, *args))
+    start, cancelled = time.time(), None
+    while not task.done():
+        try:
+            await asyncio.wait({task}, timeout=hb_every_s)
+        except asyncio.CancelledError as e:
+            cancelled = e
+        if not task.done() and cancelled is None:
+            heartbeat({"elapsed_s": int(time.time() - start), "kind": kind})
+    if cancelled is not None:
+        task.exception()   # retrieved, so it is not reported as lost
+        raise cancelled
+    return task.result()
+
+
 def deadline_s(margin_s: float = 600.0, cap_s: float | None = None) -> float:
     """Seconds left in this activity's start-to-close timeout, minus a margin (so a fallback engine never outlives it)."""
     left = cap_s if cap_s is not None else 10 ** 9
