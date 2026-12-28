@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """Compact health/progress snapshot for the coordinator's monitoring loop. Read-only."""
-import json, subprocess, urllib.request, http.cookiejar, datetime
+import os, json, subprocess, urllib.request, http.cookiejar, datetime
 env = dict(l.strip().split('=', 1) for l in open('/home/coder/.config/evals/pipeline.env') if '=' in l)
 B = 'http://127.0.0.1:8081'
 r = urllib.request.urlopen(urllib.request.Request(B + '/api/login', data=json.dumps({'username': env['DASHBOARD_USER'], 'password': env['DASHBOARD_PASSWORD']}).encode(), headers={'Content-Type': 'application/json'}))
 ck = r.headers.get('Set-Cookie', '').split(';')[0]
 def get(p):
     with urllib.request.urlopen(urllib.request.Request(B + p, headers={'Cookie': ck}), timeout=30) as x: return json.loads(x.read())
-def sql(q): return subprocess.run(['sudo', '-u', 'postgres', 'psql', '-d', 'pipeline', '-At', '-F', '|', '-c', q], capture_output=True, text=True).stdout.strip()
+def sql(q):
+    # over TCP as the pipeline's own role, so it works wherever PostgreSQL runs (package or container)
+    env = dict(l.strip().split("=", 1) for l in open("/home/coder/.config/evals/pipeline.env") if "=" in l and not l.startswith("#"))
+    return subprocess.run(['psql', '-h', '127.0.0.1', '-U', 'pipeline', '-d', 'pipeline', '-At', '-F', '|', '-c', q], capture_output=True, text=True,
+                          env={**os.environ, "PGPASSWORD": env.get("PG_PASSWORD", "").strip("'\"")}).stdout.strip()
 now = datetime.datetime.now(datetime.timezone.utc)
 meta = get('/api/meta')
 print('time', now.strftime('%H:%M UTC'), '| paused', meta.get('global_paused'), '| max_active', meta.get('max_active_families'))
