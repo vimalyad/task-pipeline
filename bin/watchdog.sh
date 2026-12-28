@@ -4,7 +4,7 @@
 P=/home/coder/pipeline
 OUT=$P/data/watchdog
 mkdir -p "$OUT"
-SERVICES="postgresql pipeline-kafka pipeline-temporal pipeline-api pipeline-worker pipeline-instruction-drafter pipeline-mcp pipeline-proxy pipeline-ngrok"
+SERVICES="postgresql pipeline-kafka pipeline-temporal pipeline-api pipeline-worker pipeline-instruction-drafter pipeline-mcp pipeline-proxy pipeline-tunnel"
 PREV="$OUT/status.json"
 now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 failed="{"

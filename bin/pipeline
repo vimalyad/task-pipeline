@@ -5,7 +5,7 @@ set -e
 # switch-over $P is a read-only bind mount; bin/deploy syncs the venv when it builds a release).
 P=/home/coder/pipeline
 T=/opt/pipeline-tools
-SERVICES="postgresql pipeline-kafka pipeline-temporal pipeline-api pipeline-worker pipeline-instruction-drafter pipeline-mcp pipeline-proxy pipeline-ngrok"
+SERVICES="postgresql pipeline-kafka pipeline-temporal pipeline-api pipeline-worker pipeline-instruction-drafter pipeline-mcp pipeline-proxy pipeline-tunnel"
 case "${1:-status}" in
   status)
     for s in $SERVICES; do printf "%-20s %s\n" "$s" "$(systemctl is-active $s)"; done

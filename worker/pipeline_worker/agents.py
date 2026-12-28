@@ -153,6 +153,9 @@ def host_prompt_file(prompt: str) -> Path:
     return Path(p)
 
 
+OPENCODE_MAX_OUTPUT = "64000"   # tokens per reply of an opencode session
+
+
 def _sandbox_cmd(engine: str, model: str, prompt: str, cwd: str, codex_sandbox: str | None, effort: str | None,
                  run: "sandbox.Run", provider: str = "") -> tuple[list[str], dict, dict]:
     """Engine command line inside the sandbox, the credential it gets (as environment variables, through the run's
@@ -163,7 +166,8 @@ def _sandbox_cmd(engine: str, model: str, prompt: str, cwd: str, codex_sandbox: 
         cmd = ["/opt/sbx/bin/opencode", "run", "--format", "json", "--auto", "-m", model, "--dir", str(cwd)]
         if getattr(run, "title", None):
             cmd += ["--title", run.title]
-        return stdin_wrap(cmd, sandbox_prompt(run, prompt)), rvbuild.credentials(), {}
+        # opencode caps a reply at 32,000 tokens by default; a build that writes a large file in one reply ended there
+        return stdin_wrap(cmd, sandbox_prompt(run, prompt)), rvbuild.credentials(), {"OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX": OPENCODE_MAX_OUTPUT}
     if engine == "claude":
         run.setup_claude()
         secrets, plain = claude_env(provider)
@@ -208,10 +212,10 @@ async def _run_sandboxed(role: str, engine: str, model: str, prompt: str, cwd: P
             cmd, secrets, plain = _sandbox_cmd(engine, model, prompt, work, codex_sandbox, effort, run, provider)
         rc, _ = await run.run(cmd, cwd=work, out_path=out, timeout_s=budget, kind="agent", family_id=family_id,
                               env=plain, secrets=secrets, net=m.get("net", True))
-        errs = run.sync()
+        errs = await proc.in_thread(run.sync, kind="copy back")
         return rc, out.read_text(errors="replace"), errs
     finally:
-        run.cleanup()
+        await proc.in_thread(run.cleanup, kind="cleanup")
 
 
 async def run_agent(role: str, family_id: str, version: int | None, prompt: str, cwd: Path, timeout_s: int | None = None,
@@ -312,7 +316,7 @@ async def run_agent(role: str, family_id: str, version: int | None, prompt: str,
                 if sync_errs:
                     rc = rc or -2
                 if engine == "opencode" and dr is None and role.startswith("build-"):
-                    traces = rvbuild.write_traces(family_id, cwd)
+                    traces = await proc.in_thread(rvbuild.write_traces, family_id, cwd, kind="rv export")
                     emit("rv.traces", family_id, version, role=role, **traces)
                     if not traces.get("ok"):
                         rc = rc or -3      # a step that is not in the rv record does not count as built in rv

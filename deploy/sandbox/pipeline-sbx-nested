@@ -1,0 +1,8 @@
+# AppArmor profile for the sandbox steps that start a second bubblewrap inside (codex). It confines nothing by itself; it only
+# allows user namespaces. It has no path attachment: a process gets it only from pipeline-sbx, through aa-exec.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile pipeline-sbx-nested flags=(unconfined) {
+  userns,
+}

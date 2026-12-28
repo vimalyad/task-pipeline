@@ -114,7 +114,8 @@ def findings_for(family_id: str, version: int | None = None, limit: int = 60):
 def feedback_for(family_id: str):
     try:
         rows = _q("select ts, text from feedback where family_id=%s order by ts", family_id)
-        return [{"ts": str(r[0]), "text": r[1]} for r in rows]
+        # a "pause: ..." note only says why the family was held; passed on after a resume, agents took it as an order to do nothing
+        return [{"ts": str(r[0]), "text": r[1]} for r in rows if not str(r[1] or "").startswith("pause: ")]
     except Exception:
         return []
 

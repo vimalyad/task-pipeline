@@ -94,7 +94,7 @@ async def validate_version(inp: dict) -> dict:
                                               kind="validate", family_id=family_id, net=False,
                                               path=f"{sandbox.QC_VENV}/bin:" + sandbox.AGENT_PATH)
             finally:
-                run.cleanup()
+                await proc.in_thread(run.cleanup, kind="cleanup")
         else:
             rc, timed_out = await proc.run_logged(cmd, cwd=vdir, env=None, out_path=logf, timeout_s=3600, kind="validate",
                                                   family_id=family_id)
@@ -122,7 +122,7 @@ async def validate_version(inp: dict) -> dict:
             if not any_fail("shortcut"):
                 probs.append("shortcut passes every hidden case")
     ok = not probs
-    snap = snapshot_version(family_id, version)
+    snap = await proc.in_thread(snapshot_version, family_id, version, kind="snapshot")
     out = {"family_id": family_id, "version": version, "ok": ok, "problems": probs, "table": table, "log_tail": log_tail,
            "sandboxed": sandboxed, **snap}
     emit("version.validated", family_id, version, **{k: v for k, v in out.items() if k not in ("family_id", "version")})

@@ -11,11 +11,15 @@ def login():
     ck = r.headers.get('Set-Cookie', '').split(';')[0]
 def get(p):
     with urllib.request.urlopen(urllib.request.Request(B + p, headers={'Cookie': ck}), timeout=30) as x: return json.loads(x.read())
-def sql(q): return subprocess.run(['sudo', '-u', 'postgres', 'psql', '-d', 'pipeline', '-At', '-F', '|', '-c', q], capture_output=True, text=True).stdout.strip()
+def sql(q):
+    # over TCP as the pipeline's own role, so it works wherever PostgreSQL runs (package or container)
+    env = dict(l.strip().split("=", 1) for l in open("/home/coder/.config/evals/pipeline.env") if "=" in l and not l.startswith("#"))
+    return subprocess.run(['psql', '-h', '127.0.0.1', '-U', 'pipeline', '-d', 'pipeline', '-At', '-F', '|', '-c', q], capture_output=True, text=True,
+                          env={**os.environ, "PGPASSWORD": env.get("PG_PASSWORD", "").strip("'\"")}).stdout.strip()
 
 def snap():
     s = {'tasks': {}, 'svc_bad': [], 'notif': [], 'err_ev': ''}
-    svc = subprocess.run('for s in postgresql pipeline-kafka pipeline-temporal pipeline-api pipeline-worker pipeline-mcp pipeline-proxy pipeline-ngrok; do printf "%s=%s " $s $(systemctl is-active $s); done', shell=True, capture_output=True, text=True).stdout
+    svc = subprocess.run('for s in postgresql pipeline-kafka pipeline-temporal pipeline-api pipeline-worker pipeline-mcp pipeline-proxy pipeline-tunnel; do printf "%s=%s " $s $(systemctl is-active $s); done', shell=True, capture_output=True, text=True).stdout
     s['svc_bad'] = [x for x in svc.split() if not x.endswith('=active')]
     try:
         s['spend'] = float(sql("select coalesce(sum(usd),0) from costs where billed") or 0)

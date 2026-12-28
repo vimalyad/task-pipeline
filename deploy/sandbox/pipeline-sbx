@@ -31,6 +31,9 @@ ROOT = "/srv/pipeline-sbx"
 RUNS = ROOT + "/runs"
 CACHE = ROOT + "/cache"
 USER = "taskbot"
+AA_EXEC = "/usr/bin/aa-exec"
+NESTED_PROFILE = "pipeline-sbx-nested"
+NESTED_PROFILE_FILE = "/etc/apparmor.d/pipeline-sbx-nested"   # installed by install.sh where the host needs it
 BWRAP = "/usr/bin/bwrap"
 SETPRIV = "/usr/bin/setpriv"
 RUN_RE = re.compile(r"^[A-Za-z0-9._-]{1,160}$")
@@ -124,7 +127,7 @@ def build_argv(rd, spec, uid, gid):
             a += ["--ro-bind", p, p] if not os.path.islink(p) else ["--symlink", os.readlink(p), p]
     resolv = os.path.realpath("/etc/resolv.conf")
     if resolv.startswith("/run/") and os.path.exists(resolv):
-        a += ["--ro-bind", os.path.dirname(resolv), os.path.dirname(resolv)]
+        a += ["--dir", os.path.dirname(os.path.dirname(resolv)), "--ro-bind", os.path.dirname(resolv), os.path.dirname(resolv)]
     a += ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/home", "--tmpfs", "/opt", "--tmpfs", "/srv", "--tmpfs", "/var"]
     home_in = PLAIN_HOME if spec.get("plain") else HOME_IN
     for sub, dst in (("tmp", "/tmp"), ("tmp", "/var/tmp"), ("home", home_in)):
@@ -147,7 +150,17 @@ def build_argv(rd, spec, uid, gid):
             die("read-only source not allowed: %r" % (item[0],))
         binds.append((dst, "--ro-bind", src))
     # parents first, so a nested bind lands inside its parent's bind
+    # bwrap 0.5+ creates the missing parents of a bind root-only when it runs as root, and taskbot could not reach the bind:
+    # create them first (--dir: 0755), except inside another bind, whose folders already exist
+    made, dsts = set(), {b[0] for b in binds}
     for dst, kind, src in sorted(binds, key=lambda b: (b[0].count("/"), b[0])):
+        parts = dst.split("/")[1:-1]
+        parents = ["/" + "/".join(parts[:i]) for i in range(1, len(parts) + 1)]
+        if not any(d in dsts for d in parents):
+            for d in parents:
+                if d not in made:
+                    a += ["--dir", d]
+                    made.add(d)
         a += [kind, src, dst]
     cwd = check_dst(spec.get("cwd") or home_in)
     a += ["--chdir", cwd, "--", SETPRIV, "--reuid=%d" % uid, "--regid=%d" % gid, "--clear-groups", "--no-new-privs", "--"]
@@ -220,6 +233,11 @@ def cmd_exec(run_id, secrets_file=None):
     os.chmod(os.path.join(rd, "tmp"), 0o1777)
     argv = build_argv(rd, spec, pw.pw_uid, pw.pw_gid)
     env = clean_env(spec, secrets)
+    if spec.get("nested") is True and os.path.exists(NESTED_PROFILE_FILE):
+        # Ubuntu 23.10+ forbids unprivileged user namespaces; codex needs them for its own sandbox. Only such a step gets the
+        # profile that allows them; every other step and every other program on the host keeps the restriction.
+        argv = [AA_EXEC, "-p", NESTED_PROFILE, "--"] + argv
+        os.execve(AA_EXEC, argv, env)
     os.execve(BWRAP, argv, env)
 
 
