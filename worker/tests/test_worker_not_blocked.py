@@ -77,9 +77,9 @@ def test_parents_of_binds_are_created_readable(tmp_path):
     ro.write_text("x")
     h.ALLOWED_RO = [str(tmp_path)]
     (tmp_path / "w0").mkdir()
-    argv = h.build_argv(str(tmp_path), {"argv": ["true"], "rw": [["w0", "/home/coder/a/v1"]],
+    argv = h.build_argv(str(tmp_path), {"argv": ["true"], "rw": [["w0", "/home/coder/a/v1"], ["w0", "/work/out"]],
                                         "ro": [[str(ro), "/opt/sbx/bin/tool"], [str(ro), "/home/coder/a/v1/dev/spec"]]}, 1, 1)
     dirs = [argv[i + 1] for i, a in enumerate(argv) if a == "--dir"]
-    assert {"/opt/sbx", "/opt/sbx/bin", "/home/coder", "/home/coder/a"} <= set(dirs)
+    assert {"/work", "/opt/sbx", "/opt/sbx/bin", "/home/coder", "/home/coder/a"} <= set(dirs)
     assert not any(d.startswith("/home/coder/a/v1") for d in dirs)      # inside the writable bind: already there
     assert argv.index("/opt/sbx/bin") < argv.index("/opt/sbx/bin/tool")

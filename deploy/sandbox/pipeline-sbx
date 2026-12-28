@@ -158,7 +158,7 @@ def build_argv(rd, spec, uid, gid):
         parents = ["/" + "/".join(parts[:i]) for i in range(1, len(parts) + 1)]
         if not any(d in dsts for d in parents):
             for d in parents:
-                if d not in made and d.count("/") > 1:
+                if d not in made:
                     a += ["--dir", d]
                     made.add(d)
         a += [kind, src, dst]
