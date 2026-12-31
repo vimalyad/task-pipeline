@@ -147,7 +147,7 @@ def test_label_value_keeps_short_values_and_hashes_the_rest():
 
 def test_harbor_command_labels_every_sandbox_with_explicit_lifetime():
     job = f"{LONG_FID}-v2-luna-1-r1-nosnap"
-    cmd = H._cmd("/tasks/t", job, "luna", 4, 4, False, None, family_id=LONG_FID)
+    cmd = H._cmd("/tasks/t", job, "luna", 4, False, None, family_id=LONG_FID)
     ek = dict(cmd[i + 1].split("=", 1) for i, a in enumerate(cmd) if a == "--ek")
     parsed = {k: json.loads(v) for k, v in ek.items()}   # Harbor parses each --ek value as JSON
     assert parsed["auto_snapshot"] is False

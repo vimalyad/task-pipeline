@@ -597,6 +597,7 @@ public class TaskFamilyWorkflowImpl implements TaskFamilyWorkflow {
             instructionGate(version, parent);
 
             Map<String, Object> ladder = profileLadder != null ? runProfileLadder(version, taskPath) : runLadder(version, taskPath);
+            astraAfterRefusal(version, taskPath, ladder, null);
             ladders.put("v" + version, ladder);
             String tier = String.valueOf(ladder.get("tier"));
             emit("tier.decided", version, ladder);
@@ -742,6 +743,23 @@ public class TaskFamilyWorkflowImpl implements TaskFamilyWorkflow {
         note = "";
         setStage("instruction v" + v);
         call(quickAct, "ApplyInstruction", Map.of("family_id", familyId, "version", v, "sha256", instructionSha.get(v)));
+    }
+
+    // Keep the official Opus verdict intact. Astra is a separately attributed comparison.
+    private void astraAfterRefusal(int v, String path, Map<String, Object> ladder, String label) {
+        if (!(ladder.get("opus") instanceof Map<?, ?> opus)) return;
+        if (label != null) ladder.remove("astra");
+        if (num(opus.get("blocked")) < 1 ||
+                Workflow.getVersion("opus-astra-comparison", Workflow.DEFAULT_VERSION, 1) < 1) return;
+        setStage("ladder v" + v + ": astra");
+        Map<String, Object> a = callStage(v, path, "astra", 4, null, label, true);
+        ladder.put("astra", counts(a));
+        List<Object> jobs = new ArrayList<>(list(ladder.get("jobs")));
+        jobs.addAll(list(a.get("jobs")));
+        ladder.put("jobs", jobs);
+        List<Object> snaps = new ArrayList<>(list(ladder.get("snapshots")));
+        addSnaps(snaps, a);
+        ladder.put("snapshots", snaps);
     }
 
     private Map<String, Object> runLadder(int v, String path) {
@@ -894,6 +912,7 @@ public class TaskFamilyWorkflowImpl implements TaskFamilyWorkflow {
         }
         lad.put("jobs", jobs);
         lad.put("reruns", reruns);
+        if (models.contains("opus")) astraAfterRefusal(v, p, lad, label);
         String old = lad.get("tier") == null ? null : String.valueOf(lad.get("tier"));
         String nt = profileLadder.decide(lad).tier();
         Map<String, Object> ex = new LinkedHashMap<>();
@@ -1019,6 +1038,7 @@ public class TaskFamilyWorkflowImpl implements TaskFamilyWorkflow {
                 }
                 lad.put("jobs", jobs);
                 lad.put("reruns", reruns);
+                if (models.contains("opus")) astraAfterRefusal(v, p, lad, label);
                 String old = lad.get("tier") == null ? null : String.valueOf(lad.get("tier"));
                 String nt = computeTier(lad);
                 Map<String, Object> ex = new LinkedHashMap<>();

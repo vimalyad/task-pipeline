@@ -43,7 +43,9 @@ After the blue-green switch-over `/home/coder/pipeline` is a read-only release, 
    - Luna ×4 and Haiku ×4 run in parallel. Easy requires at most 5 of 8 passes, and at most 3 from each model.
    - Sol ×8 runs next. Medium requires at most 6 of 8.
    - Opus ×4 runs only if Sol passed 4 or fewer. Hard requires Opus at most 2 of 4.
-   - A stage stops as soon as its limit is exceeded. Errored attempts are replaced. Provider blocks are counted.
+   - Any blocked Opus trial triggers four parallel GPT-6.3 Astra trials through Codex. These are separate comparison results.
+     Official tiers still use Opus. A Hard target sends Too Easy, Easy and Medium drafts back for hardening while rounds remain.
+   - Each model requests one concurrent Harbor slot per attempt. A stage stops as soon as its limit is exceeded. Errored attempts are replaced. Provider blocks are counted.
    - A trial counts only if the verifier ran and nothing failed around it: an exception (even with `reward.txt`), an invalid reward, a provider error (BetterRate 429/5xx/limit, Claude API errors) or a trial still running when Harbor exits is an infrastructure error and is replaced (`replacement_rounds`, default 2 extra jobs).
      **Exception (timeout-fail, 2026-12-04):** a ladder model's (Luna/Haiku/Sol/Opus) trial that ends with Harbor's `AgentTimeoutError`
      ("Agent execution timed out after N seconds") is a scored FAIL, as Micro1 counts it: reward 0 (even when the verifier then passed;
@@ -180,8 +182,11 @@ under the Micro1 TerminalCraft restrictions and proposes some; you approve, comm
   and is copied read-only into a scratch folder `/tmp/pipeline-research/<request>-<run>/sources/S<n>/`. ZIPs are extracted there with no
   absolute paths, no `..`, no symlinks and a 300 MB / 2000-file cap; PDFs get `.pdf.txt` copies from `pdftotext` (poppler-utils);
   HTML pages get `.html.txt` copies.
-- **The scout.** `POST /api/research` starts the Temporal workflow `ResearchScoutWorkflow` (Java, queue `pipeline-java`, id
-  `research-<request>-initial-<ms>`), which runs the Python activity `ScoutResearch` (`worker/pipeline_worker/research.py`). The
+- **Manual batches.** `POST /api/research` queues each request without starting a scout. Research > Run next 10 calls
+  `POST /api/research/run-next?first=<oldest-queued-id>` to release up to ten, oldest first. A stale queue head or an
+  active initial batch returns 409. Nothing automatically releases the next batch. Proposal revisions still run on comment.
+- **The scout.** Each released request starts the Temporal workflow `ResearchScoutWorkflow` (Java, queue `pipeline-java`, id
+  `research-<request>-initial`), which runs the Python activity `ScoutResearch` (`worker/pipeline_worker/research.py`). The
   agent runs through `agents.run_agent` with role `scout`: Claude Code first, Codex on BetterRate as the fallback, here with
   `--sandbox workspace-write` on the scratch folder. Costs (`cost.recorded`, kind `agent:scout`) and transcripts
   (`data/store/agents/research-<request>/scout-v0-<stamp>-<engine>.jsonl`) use the pseudo-family id `research-<request>`, so they appear
@@ -203,7 +208,7 @@ under the Micro1 TerminalCraft restrictions and proposes some; you approve, comm
   N+1 (all of them, if it returns several) and the commented revision becomes `superseded` (it stays visible under "Earlier
   revisions"). If the revision fails or returns nothing, the proposal goes back to `proposed` with the error. *Reject* takes an optional
   reason.
-- **Events** (all projected by `EventStore`): `research.submitted`, `research.scouted` (one per run, with its proposals, per-source
+- **Events** (all projected by `EventStore`): `research.submitted`, `research.started`, `research.scouted` (one per run, with its proposals, per-source
   verdicts and the fetch manifest), `research.failed`, `proposal.approved`, `proposal.commented`, `proposal.rejected`. Tables (Flyway
   `V4__research.sql`): `research_requests` (with `source_verdicts` and `injection_notes` as jsonb) and `research_proposals`.
 - **API** (needs login): `POST /api/research` (multipart: `title`, `notes`, `urls`, `files`), `GET /api/research` (requests with

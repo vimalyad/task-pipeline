@@ -53,6 +53,7 @@ from .agents import CLAUDE_RATE_RE, LIMIT_RE, RESET_RE, parse_reset
 MODELS = {
     "oracle": ("oracle", None, False),
     "luna": ("codex", "openai/gpt-6-luna", True),
+    "astra": ("codex", "openai/gpt-6.3-astra", True),
     "sol": ("codex", "openai/gpt-6.1-sol", True),
     "haiku": ("claude-code", "anthropic/claude-haiku-5-5", False),
     "opus": ("claude-code", "anthropic/claude-opus-5-5", False),
@@ -173,7 +174,7 @@ def ladder_effort(key: str) -> str | None:
     return v if v in allowed else None
 
 
-def _cmd(task_path: str, job: str, key: str, attempts: int, conc: int, snapshot: bool = True, effort: str | None = None,
+def _cmd(task_path: str, job: str, key: str, attempts: int, snapshot: bool = True, effort: str | None = None,
          bedrock: bool = False, family_id: str = "") -> list[str]:
     agent = MODELS[key][0]
     model = ladder_model(key, bedrock)
@@ -182,7 +183,7 @@ def _cmd(task_path: str, job: str, key: str, attempts: int, conc: int, snapshot:
         c += ["-m", model]
     if effort and agent != "oracle":
         c += ["--ak", f"reasoning_effort={effort}"]   # claude-code: --effort / CLAUDE_CODE_EFFORT_LEVEL; codex: -c model_reasoning_effort
-    c += ["-k", str(attempts), "-n", str(conc), "-e", "daytona", "--ek", f"auto_snapshot={'true' if snapshot else 'false'}"]
+    c += ["-k", str(attempts), "-n", str(attempts), "-e", "daytona", "--ek", f"auto_snapshot={'true' if snapshot else 'false'}"]
     c += daytona_ek(sandbox_labels(job, family_id))
     c += ["-o", str(JOBS), "-y", "-q", "--debug", "--environment-build-timeout-multiplier", "3", "--job-name", job]
     if agent != "oracle":
@@ -261,7 +262,7 @@ def classify_trial(tdir: Path, key: str, margin_min: int = 5) -> dict:
         raw_reward = 1 if rw.read_text().strip() == "1" else 0
     provider = None
     if log:
-        if key in ("luna", "sol") and (CODEX_PROVIDER_RE.search(log) or LIMIT_RE.search(log)):
+        if key in ("luna", "sol", "astra") and (CODEX_PROVIDER_RE.search(log) or LIMIT_RE.search(log)):
             m = CODEX_PROVIDER_RE.search(log) or LIMIT_RE.search(log)
             provider = "provider error (BetterRate): " + m.group(0)[:120]
         elif key in ("haiku", "opus") and CLAUDE_PROVIDER_RE.search(log) and not r["limit_reset"]:
@@ -605,7 +606,7 @@ async def _run_job(task_path: str, job: str, key: str, attempts: int, stop_above
         (JOBS / job / ".daytona").write_text("")
         if bedrock:
             (JOBS / job / BEDROCK_MARK).write_text("")
-        cmd = _cmd(task_path, job, key, attempts, attempts, snapshot, effort, bedrock=bedrock, family_id=family_id)
+        cmd = _cmd(task_path, job, key, attempts, snapshot, effort, bedrock=bedrock, family_id=family_id)
     log = open(JOBS.parent / "logs" / f"{job}.out", "ab")
     p = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, env=_harbor_env(bedrock and mock_plan is None),
                          start_new_session=True)

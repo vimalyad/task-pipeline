@@ -25,6 +25,11 @@ public class ResearchController {
         return research.submit(title, notes, urls, files);
     }
 
+    @PostMapping("/run-next")
+    public Map<String, Object> runNext(@RequestParam String first) {
+        return research.runNext(first);
+    }
+
     @GetMapping
     public Map<String, Object> list() {
         return research.list();

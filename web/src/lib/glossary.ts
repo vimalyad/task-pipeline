@@ -422,7 +422,8 @@ export const EVENT_TYPES: Record<string, EventTypeInfo> = {
   "queue.started": { label: "An idea from Up next was started", kind: "start" },
   "queue.removed": { label: "An idea was removed from Up next", kind: "background" },
   "queue.moved": { label: "Up next was reordered", kind: "background" },
-  "research.submitted": { label: "Research was sent for review", kind: "start" },
+  "research.submitted": { label: "Research request submitted", kind: "start" },
+  "research.started": { label: "Research review started", kind: "start" },
   "research.scouted": { label: "The research review finished", kind: "done" },
   "research.failed": { label: "The research review failed", kind: "error" },
   "proposal.approved": { label: "An idea was approved", kind: "you" },
@@ -958,7 +959,7 @@ export function describeEvent(ev: Row, ctx: EventContext = {}): { text: string; 
     case "queue.moved":
       return { text: "Up next was reordered", tone: "neutral" };
     case "research.submitted":
-      return { text: `Research sent for review: ${p.title || ""}`, tone: "primary" };
+      return { text: `Research submitted: ${p.title || ""}`, tone: "primary" };
     case "research.scouted": {
       const n = Array.isArray(p.proposals) ? p.proposals.length : 0;
       return { text: `Research review finished: ${n} ${n === 1 ? "idea" : "ideas"}`, tone: "success" };

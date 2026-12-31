@@ -120,15 +120,25 @@ def test_bedrock_ladder_is_off_by_default(monkeypatch):
     assert harbor_runs.ladder_model("opus") == "anthropic/claude-opus-5-5"
 
 
+def test_model_cohorts_request_all_slots(monkeypatch):
+    _settings(monkeypatch, harbor_runs, {"harbor": {}})
+    for key, attempts in [("luna", 4), ("haiku", 4), ("sol", 8), ("opus", 4), ("astra", 4)]:
+        cmd = harbor_runs._cmd("/t", "job", key, attempts)
+        assert cmd[cmd.index("-k") + 1] == cmd[cmd.index("-n") + 1] == str(attempts)
+        if key == "astra":
+            assert cmd[cmd.index("-a") + 1] == "codex"
+            assert cmd[cmd.index("-m") + 1] == "openai/gpt-6.3-astra"
+
+
 def test_bedrock_ladder_command(monkeypatch, tmp_path):
     bed = tmp_path / "bedrock.env"
     bed.write_text("AWS_BEARER_TOKEN_BEDROCK=x\nAWS_REGION=test-region-1\n")
     _settings(monkeypatch, harbor_runs, {"harbor": {"claude_ladder_provider": "bedrock", "bedrock_env_file": str(bed)}})
     assert harbor_runs.on_bedrock("haiku") and harbor_runs.on_bedrock("opus") and not harbor_runs.on_bedrock("sol")
-    c = harbor_runs._cmd("/t", "job", "haiku", 4, 4, bedrock=True)
+    c = harbor_runs._cmd("/t", "job", "haiku", 4, bedrock=True)
     assert c[c.index("-m") + 1] == "bedrock/global.anthropic.claude-haiku-5-5"
     assert "bedrock-runtime.test-region-1.amazonaws.com" in c
-    c = harbor_runs._cmd("/t", "job", "sol", 8, 8, bedrock=False)
+    c = harbor_runs._cmd("/t", "job", "sol", 8, bedrock=False)
     assert c[c.index("-m") + 1] == "openai/gpt-6.1-sol" and not any("bedrock" in x for x in c)
 
 

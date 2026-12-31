@@ -34,6 +34,23 @@ function ResearchHome() {
   const now = useNow(30000);
   const reqs: Row[] = q.data?.requests || [];
   const settings: Row = q.data?.settings || {};
+  const [starting, setStarting] = useState(false);
+  const queued = reqs.filter((r) => r.status === "queued");
+  const active = reqs.filter((r) => r.status === "scouting").length;
+  const batch = Math.min(10, queued.length);
+  async function runNext() {
+    if (starting || active || !batch) return;
+    setStarting(true);
+    try {
+      const first = queued[queued.length - 1].id;
+      await act(() => api.post(`/api/research/run-next?first=${enc(String(first))}`, {}), {
+        loading: "Starting reviews…", success: `Started ${plural(batch, "review")}.`, invalidate: [keys.research],
+      });
+      await q.refetch();
+    } finally {
+      setStarting(false);
+    }
+  }
   return (
     <div>
       <PageHeader
@@ -41,6 +58,19 @@ function ResearchHome() {
         description="Send papers, datasets or notes. A research review reads them and suggests task ideas that fit the Micro1 rules. You decide which ideas go to Up next."
         actions={<NewRequest maxSources={Number(settings.max_sources || 10)} maxMb={Number(settings.max_source_mb || 50)} disabled={settings.enabled === false} />}
       />
+      {(queued.length > 0 || active > 0) && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4">
+          <div aria-live="polite">
+            <p className="font-medium tabular-nums">{queued.length} queued · {active} reviewing</p>
+            <p className="text-sm text-muted-foreground">
+              {active ? "Wait for this batch to finish before starting another." : "Oldest requests run first. Each batch starts only when you click."}
+            </p>
+          </div>
+          {batch > 0 && <Button onClick={runNext} disabled={starting || active > 0 || settings.enabled === false || (q.data?.global_paused && settings.run_while_paused === false)}>
+            {starting ? "Starting…" : `Run next ${batch}`}
+          </Button>}
+        </div>
+      )}
       {settings.enabled === false && <p className="mb-4 rounded-lg bg-muted px-4 py-3 text-sm">Research reviews are turned off in the pipeline settings.</p>}
       {q.data?.global_paused && settings.enabled !== false && (
         <p className="mb-4 rounded-lg bg-muted px-4 py-3 text-sm text-muted-foreground">
@@ -68,6 +98,7 @@ function ResearchHome() {
 }
 
 function RequestState({ status, revising }: { status?: string; revising?: number }) {
+  if (status === "queued") return <Badge tone="neutral">Queued</Badge>;
   if (status === "scouting")
     return (
       <Badge tone="primary">
@@ -150,7 +181,7 @@ function NewRequest({ maxSources, maxMb, disabled }: { maxSources: number; maxMb
     files.forEach((f) => fd.append("files", f, f.name));
     setBusy(true);
     setErr("");
-    const r = await act(() => api.form("/api/research", fd), { loading: "Uploading…", success: "Sent for research review. This usually takes 5 to 30 minutes.", invalidate: [keys.research] });
+    const r = await act(() => api.form("/api/research", fd), { loading: "Uploading…", success: "Queued. Start the next batch from Research.", invalidate: [keys.research] });
     setBusy(false);
     if (r.ok) {
       form.reset();
@@ -255,7 +286,7 @@ function NewRequest({ maxSources, maxMb, disabled }: { maxSources: number; maxMb
               {total} of {maxSources} sources
             </span>
             <Button type="submit" disabled={busy}>
-              {busy ? "Uploading…" : "Send for review"}
+              {busy ? "Uploading…" : "Add to queue"}
             </Button>
           </div>
         </form>
@@ -369,6 +400,8 @@ function RequestDetail({ id }: { id: string }) {
               ),
             )}
           </div>
+        ) : req.status === "queued" ? (
+          <EmptyState title="Waiting in the research queue"><BackLink /> to start the next batch.</EmptyState>
         ) : req.status === "scouting" ? (
           <LoadingRows rows={4} />
         ) : (

@@ -62,6 +62,7 @@ luna = { harness = "codex", model = "openai/gpt-6-luna" }
 haiku = { harness = "claude-code", model = "anthropic/claude-haiku-5-5" }
 sol = { harness = "codex", model = "openai/gpt-6.1-sol" }
 opus = { harness = "claude-code", model = "anthropic/claude-opus-5-5" }
+astra = { harness = "codex", model = "openai/gpt-6.3-astra" }
 
 # Early stop: a stage ends as soon as its passes exceed stop_when_passes_exceed. Stages in one group run in parallel.
 [[evaluate.stages]]
