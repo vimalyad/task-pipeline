@@ -120,7 +120,7 @@ public class ResearchService {
                   count(p.id) filter (where p.status <> 'superseded' and p.verdict = 'with_changes') as with_changes,
                   count(p.id) filter (where p.status <> 'superseded' and p.verdict = 'no') as no
                 from research_requests r left join research_proposals p on p.request_id = r.id
-                group by r.id order by r.created_at desc""");
+                group by r.id order by r.created_at desc, r.id desc""");
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("settings", settings());
         out.put("global_paused", paused());
@@ -225,16 +225,39 @@ public class ResearchService {
         for (MultipartFile f : uploads) sources.add(storeUpload(id, f));
         Map<String, Object> p = new LinkedHashMap<>();
         p.put("id", id); p.put("title", title); p.put("notes", notes == null ? "" : notes.trim()); p.put("sources", sources);
+        p.put("queued", true);
         bus.publish("research.submitted", null, null, p);
         await(() -> request(id) != null, 10_000);
         log.info("research: submitted '{}' ({}) with {} sources", title, id, sources.size());
 
-        Map<String, Object> in = new LinkedHashMap<>();
-        in.put("request_id", id); in.put("mode", "initial"); in.put("title", title); in.put("notes", p.get("notes"));
-        in.put("sources", sources); in.put("timeout_min", cfg.get("timeout_min")); in.put("max_source_mb", cfg.get("max_source_mb"));
-        startScout(id, null, in);
         Map<String, Object> r = request(id);
         return r != null ? r : p;
+    }
+
+    /** One click releases one FIFO batch. A stale tab must not accidentally release the following batch. */
+    public synchronized Map<String, Object> runNext(String first) {
+        Map<String, Object> cfg = checkCanScout();
+        if (Boolean.TRUE.equals(jdbc.queryForObject(
+                "select exists(select 1 from research_requests where status='scouting')", Boolean.class)))
+            throw new ResearchException(409, "Wait for the current research batch to finish.");
+        List<String> ids = jdbc.queryForList("""
+                select id::text from research_requests where status='queued' order by created_at, id limit 10""", String.class);
+        if (ids.isEmpty() || !ids.get(0).equals(first))
+            throw new ResearchException(409, "The research queue changed. Refresh before running another batch.");
+        for (String id : ids) {
+            Map<String, Object> r = request(id);
+            if (r == null || !"queued".equals(r.get("status"))) continue;
+            Map<String, Object> in = new LinkedHashMap<>();
+            in.put("request_id", id);
+            in.put("mode", "initial");
+            for (String k : List.of("title", "notes", "sources")) in.put(k, r.get(k));
+            for (String k : List.of("timeout_min", "max_source_mb")) in.put(k, cfg.get(k));
+            startScout(id, null, in);
+            bus.publish("research.started", null, null, Map.of("request_id", id));
+        }
+        if (!await(() -> ids.stream().noneMatch(id -> "queued".equals(request(id).get("status"))), 10_000))
+            throw new ResearchException(503, "Batch dispatched. Refresh to check research status.");
+        return Map.of("ids", ids);
     }
 
     /** Write-once: data/store/research/<request>/uploads/<sha256[:16]>/<name>, read-only. */
@@ -275,12 +298,17 @@ public class ResearchService {
     }
 
     private void startScout(String requestId, String proposalId, Map<String, Object> input) {
-        String wid = "research-" + requestId + "-" + (proposalId == null ? "initial" : proposalId) + "-" + System.currentTimeMillis();
+        String wid = "research-" + requestId + "-" + (proposalId == null ? "initial" : proposalId + "-" + System.currentTimeMillis());
         try {
-            ResearchScoutWorkflow wf = temporal.newWorkflowStub(ResearchScoutWorkflow.class, WorkflowOptions.newBuilder()
-                    .setWorkflowId(wid).setTaskQueue(TemporalConfig.JAVA_QUEUE).build());
+            WorkflowOptions.Builder options = WorkflowOptions.newBuilder().setWorkflowId(wid).setTaskQueue(TemporalConfig.JAVA_QUEUE);
+            if (proposalId == null) options.setWorkflowIdReusePolicy(
+                    io.temporal.api.enums.v1.WorkflowIdReusePolicy.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE);
+            ResearchScoutWorkflow wf = temporal.newWorkflowStub(ResearchScoutWorkflow.class, options.build());
             WorkflowClient.start(wf::run, input);
             log.info("research: started scout workflow {}", wid);
+        } catch (io.temporal.client.WorkflowExecutionAlreadyStarted existing) {
+            if (proposalId != null) throw existing;
+            // The previous dispatch reached Temporal before its started event was projected.
         } catch (Exception e) {
             log.error("research: could not start scout workflow {}", wid, e);
             Map<String, Object> p = new LinkedHashMap<>();

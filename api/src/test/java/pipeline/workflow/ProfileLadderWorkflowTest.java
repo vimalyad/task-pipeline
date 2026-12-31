@@ -348,6 +348,40 @@ class ProfileLadderWorkflowTest {
     }
 
     @Test
+    void hardTargetReturnsEasierDraftsForHardening() throws Exception {
+        for (String tier : List.of("NONE_TOO_EASY", "EASY", "MEDIUM")) {
+            Scenario sc = new Scenario(tier).stage("luna", "1", null,
+                    tier.equals("NONE_TOO_EASY") ? res(4, 0, 0) : res(1, 3, 0))
+                    .main("haiku", res(1, 3, 0))
+                    .stage("sol", "1", null, tier.equals("EASY") ? res(7, 1, 0) : res(5, 3, 0))
+                    .stage("sol", "2", null, res(2, 6, 0)).main("opus", res(1, 3, 0));
+            sc.hardeningRounds = 1;
+            var events = trace(run(sc, true), false);
+            var decisions = decided(events);
+            assertEquals(tier, decisions.get(0).get("tier"));
+            assertFalse(decisions.get(0).containsKey("opus"));
+            assertEquals(!tier.equals("NONE_TOO_EASY"), decisions.get(0).containsKey("sol"));
+            assertTrue(events.toString().contains("harden"));
+            assertEquals("HARD", decisions.get(1).get("tier"));
+        }
+    }
+
+    @Test
+    void astraOnlyAfterOpusRefusal() throws Exception {
+        for (boolean pinned : List.of(false, true)) {
+            for (int blocked : List.of(0, 1, 4)) {
+                Scenario sc = new Scenario("comparison").main("luna", res(1, 3, 0)).main("haiku", res(1, 3, 0))
+                        .main("sol", res(2, 6, 0)).main("opus", res(0, 4 - blocked, blocked));
+                var trace = trace(run(sc, pinned), false);
+                var ladder = decided(trace).get(0);
+                assertEquals(blocked > 0, ladder.containsKey("astra"));
+                assertEquals(blocked >= 2 ? "NONE_BLOCKED" : "HARD", ladder.get("tier"));
+                if (blocked > 0) assertEquals(4, ((Map<?, ?>) ladder.get("astra")).get("attempts"));
+            }
+        }
+    }
+
+    @Test
     @SuppressWarnings("unchecked")
     void everyStoredLadderRunsTheSameWayAndGetsTheRecordedTier() throws Exception {
         List<Map<String, Object>> rows = OM.readValue(ROOT.resolve("worker/tests/fixtures/stored_ladders.json").toFile(), List.class);

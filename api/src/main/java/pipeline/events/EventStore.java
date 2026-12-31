@@ -285,8 +285,12 @@ public class EventStore {
             // ---------------------------------------------------------- research intake
             case "research.submitted" -> jdbc.update("""
                     insert into research_requests(id, title, notes, sources, status, created_at, updated_at)
-                    values (?::uuid, ?, ?, ?::jsonb, 'scouting', ?, ?) on conflict (id) do nothing""",
-                    p.get("id"), p.get("title"), p.get("notes"), jsonList(p.get("sources")), t, t);
+                    values (?::uuid, ?, ?, ?::jsonb, ?, ?, ?) on conflict (id) do nothing""",
+                    p.get("id"), p.get("title"), p.get("notes"), jsonList(p.get("sources")),
+                    Boolean.TRUE.equals(p.get("queued")) ? "queued" : "scouting", t, t);
+            case "research.started" -> jdbc.update("""
+                    update research_requests set status='scouting', updated_at=? where id=?::uuid and status='queued'""",
+                    t, p.get("request_id"));
             case "research.scouted" -> projectScouted(p, t);
             case "research.failed" -> {
                 Object pid = p.get("proposal_id");

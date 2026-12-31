@@ -650,8 +650,16 @@ export function ModelTests({
   const line = MODELS.filter((m) => counts[m.key]).map((m) => ({ m, c: counts[m.key]! }));
   const oracle = trials.filter((t) => t.version === version && t.model === "oracle");
   const oPass = oracle.filter((t) => trialKind(t) === "pass").length;
+  const astra = trials.filter((t) => t.version === version && t.model === "astra");
   return (
     <div className="grid gap-4">
+      {astra.length > 0 && (
+        <p className="text-sm text-muted-foreground">
+          GPT-6.3 Astra after Opus refusal · {astra.filter((t) => trialKind(t) === "pass").length} passed
+          {" · "}{astra.filter((t) => trialKind(t) === "fail").length} failed
+          {" · "}{astra.filter((t) => t.status !== "scored").length} unscored. Excluded from tier grading.
+        </p>
+      )}
       <div>
         {line.length ? (
           <p className="text-[15px]">
