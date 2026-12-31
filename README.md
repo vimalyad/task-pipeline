@@ -186,10 +186,13 @@ under the Micro1 TerminalCraft restrictions and proposes some; you approve, comm
   `--sandbox workspace-write` on the scratch folder. Costs (`cost.recorded`, kind `agent:scout`) and transcripts
   (`data/store/agents/research-<request>/scout-v0-<stamp>-<engine>.jsonl`) use the pseudo-family id `research-<request>`, so they appear
   in the cost ledger. The prompt carries the TerminalCraft restrictions (Harbor layout, binary offline verifier, commercially
-  redistributable real data, originality, no life-science framing, resources, tier rules, what works, no instruction wording) and the
+  redistributable real data, originality, safe industrial analysis, resources, tier rules, what works, no instruction wording) and the
   current queue, family and open-proposal titles (to avoid duplicates). It treats every file as data, and asks the agent to report text
   addressed to an AI as `injection_notes`. The agent ends with one JSON object (`sources`, `proposals`, `injection_notes`) and also
   writes it to `out/result.json`; it is parsed like the QC report (`qc.extract_report`), normalised, and emitted as `research.scouted`.
+  If Claude explicitly declines benign industrial biology for subject coverage alone (`BIO_TOPIC_UNSUPPORTED`), the scout
+  retries once with Codex `gpt-6.3-astra` within the remaining time and budget. Safety refusals, inaccessible sources,
+  missing evidence, and completed verdicts do not trigger this retry.
   If nothing parses, `research.failed` carries the raw tail. Each run is archived as `data/store/research/<request>/runs/<run>.json`.
 - **Pause and budget.** Scouting only reads and proposes, so it runs while the pipeline is globally paused
   (`run_while_paused = true`). The Codex fallback still respects `budget_state` (BudgetExceeded ends the run with `research.failed`). A
