@@ -197,16 +197,15 @@ Numbers use tabular figures.
 
 ## Colour
 
-Neutral greys do most of the work, with one accent (indigo-blue `#3b5bdb`; `#8ea2f5` in dark mode)
+Neutral greys do most of the work, with one accent (indigo-blue `#8ea2f5`)
 for primary buttons, links, selection and focus. Status colours are always soft backgrounds with
-dark text, never solid blocks:
+readable text, never solid blocks:
 
 - **Amber:** waiting for you, warnings, licence checks.
 - **Green:** done, passed, Hard reached.
 - **Red:** errors, failures, destructive actions.
 
-Dark mode follows the system setting. You can force it with `data-theme="dark"` or
-`data-theme="light"` on `<html>`.
+The dashboard always uses the dark theme, regardless of the device appearance setting.
 
 ## Spacing and shape
 
@@ -315,3 +314,7 @@ over 600 ms. Cost events are throttled to one refresh every 10 s. `notification.
 straight into the cache. After a reconnect, every active query is refreshed once. Moving or removing
 items in Up next, the licence toggle, and marking notifications read are optimistic: the UI changes
 at once and rolls back with an error toast if the server refuses.
+
+## Pipeline overview
+
+The landing page is a status view: Now (work and holds), Up next (queue order), and Done (finished pipeline builds with pickup status). Detailed routes stay available through All pages and search; MCP exposes task history, health, queue, and pickup details without making the landing page an operations console. The shared dashboard login means pickup display names are self-reported, not authenticated identities. A pickup does not change the workflow state.

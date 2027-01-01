@@ -132,8 +132,9 @@ public class ApiController {
                   (select q.phase from qc_reviews q where q.family_id=f.id order by q.ts desc limit 1) as qc_phase,
                   (select max(e.ts) from events e where e.family_id=f.id) as last_event_at,
                   (select count(*) from events e where e.family_id=f.id and e.type='family.revision') as revisions,
+                  p.pick_id, p.picked_by, p.picked_at,
                   exists(select 1 from instructions i where i.family_id=f.id and i.origin='ai_draft') as instruction_ai_drafted
-                from families f order by f.legacy, f.updated_at desc nulls last""");
+                from families f left join completed_task_picks p on p.family_id=f.id order by f.legacy, f.updated_at desc nulls last""");
         for (Map<String, Object> r : rows) shapeFamily(r);
         return rows;
     }
@@ -166,7 +167,7 @@ public class ApiController {
     @GetMapping("/families/{id}")
     public Map<String, Object> family(@PathVariable String id) {
         Map<String, Object> out = new LinkedHashMap<>();
-        Map<String, Object> fam = jdbc.queryForList("select * from families where id=?", id).stream().findFirst().orElse(null);
+        Map<String, Object> fam = jdbc.queryForList("select f.*, p.pick_id, p.picked_by, p.picked_at from families f left join completed_task_picks p on p.family_id=f.id where f.id=?", id).stream().findFirst().orElse(null);
         out.put("family", fam);
         Map<String, Object> shaped = fam == null ? null : new LinkedHashMap<>(Map.of(
                 "status", String.valueOf(fam.get("status")), "holds", fam.get("holds") == null ? "[]" : fam.get("holds"),

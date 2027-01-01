@@ -39,6 +39,7 @@ const NAV: { to: string; label: string; icon: typeof LayoutList }[] = [
   { to: "/costs", label: "Costs", icon: Receipt },
   { to: "/files", label: "Files", icon: FolderOpen },
 ];
+const PRIMARY_NAV = ["/", "/queue", "/families"];
 
 // ---------------------------------------------------------------- header pieces
 function LiveStatus() {
@@ -50,19 +51,6 @@ function LiveStatus() {
         <Dot tone={s === "live" ? "success" : s === "offline" ? "warning" : "neutral"} />
         {text}
       </span>
-    </Tip>
-  );
-}
-
-function Budget({ m }: { m: Row }) {
-  const cap = Number(m.cap_usd || 0);
-  const spent = Number(m.spent_usd || 0);
-  const pauseAt = cap * Number(m.pause_fraction || 0.95);
-  return (
-    <Tip content={`BetterRate spend: ${usd(spent)} of the ${usd(cap)} cap. Work pauses automatically at ${usd(pauseAt)}.`}>
-      <Link to="/costs" className="hidden rounded-md px-2 py-1 text-[13px] whitespace-nowrap text-muted-foreground tabular-nums hover:bg-accent hover:text-foreground sm:inline-block">
-        <span className="font-medium text-foreground">{usd(spent)}</span> of {usd(cap)}
-      </Link>
     </Tip>
   );
 }
@@ -112,18 +100,18 @@ function Header({ onSearch }: { onSearch: () => void }) {
   return (
     <header className="sticky top-0 z-40 w-full border-b bg-background/90 backdrop-blur supports-[backdrop-filter]:bg-background/75">
       <div className="mx-auto flex h-14 w-full max-w-page min-w-0 items-center gap-2 px-4 md:px-6">
-        <Button variant="ghost" size="icon" className="shrink-0 lg:hidden" aria-label="Open menu" onClick={() => setMenu(true)}>
+        <Button variant="ghost" size="icon" className="shrink-0" aria-label="Open all pages" onClick={() => setMenu(true)}>
           <Menu />
         </Button>
         <Link to="/" className="mr-3 flex min-w-0 shrink-0 items-center gap-2 text-sm font-semibold whitespace-nowrap">
           <span aria-hidden="true" className="inline-block size-5 rounded-md bg-foreground" />
           Task pipeline
         </Link>
-        <nav aria-label="Main" className="hidden items-center gap-0.5 whitespace-nowrap lg:flex">
-          {NAV.map((n) => link(n.to, n.label))}
+        <nav aria-label="Main" className="hidden items-center gap-0.5 whitespace-nowrap md:flex">
+          {PRIMARY_NAV.map((to) => NAV.find((n) => n.to === to)!).map((n) => link(n.to, n.label))}
         </nav>
         <div className="ml-auto flex shrink-0 items-center gap-1">
-          <Button variant="outline" size="sm" className="hidden w-44 justify-between text-muted-foreground xl:inline-flex" onClick={onSearch}>
+          <Button variant="outline" size="sm" className="hidden justify-between text-muted-foreground xl:inline-flex" onClick={onSearch}>
             <span className="inline-flex items-center gap-2">
               <Search /> Jump to…
             </span>
@@ -133,7 +121,7 @@ function Header({ onSearch }: { onSearch: () => void }) {
             <Search />
           </Button>
           <LiveStatus />
-          {m && <Budget m={m} />}
+
           {m && <PauseControl m={m} />}
           <NotificationsBell />
           <Tip content="Settings: models and stages">
