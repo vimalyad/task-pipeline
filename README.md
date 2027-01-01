@@ -2,6 +2,17 @@
 
 You upload an approach and its data. The pipeline then designs a benchmark task, builds and validates it, runs the oracle and the model ladder on Daytona, and revises the task up to three times. Each task family ends with a final version and its tier. Everything it does is recorded.
 
+## Reading guide
+
+| Goal | Start here |
+| --- | --- |
+| Understand a task from proposal to evaluation | [How a family runs](#how-a-family-runs) and [stage engines](#stage-engines-and-rounds) |
+| Review a run or pause work | [Dashboard controls](#your-controls-dashboard), [approach queue](#approach-queue) and [holds](#holds) |
+| Trace an implementation | [API](api/), [workers](worker/), [dashboard](web/) and [MCP server](mcp/) |
+| Make a change | [Contributor guide](CONTRIBUTING.md) |
+
+The operational sections describe a configured deployment. Start with the workflow and contributor guide before running commands that enqueue jobs or modify a live installation.
+
 ## Where things are
 | What | Where |
 |---|---|
