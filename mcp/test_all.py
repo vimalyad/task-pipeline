@@ -39,7 +39,7 @@ READ_TOOLS = {"overview", "list_tasks", "get_task", "get_timeline", "list_packag
               "read_version_file", "file_history", "package_download_url",
               "claude_limit_status", "queue_intake_status", "health_status",
               "list_lessons", "lesson_repeats", "tier_calibration", "hard_candidates", "list_desk"}
-GUARDED = {"global_resume", "resume_task", "release_hold", "start_now", "set_licence_confirmed", "set_max_active",
+GUARDED = {"pick_completed_task", "release_completed_task", "global_resume", "resume_task", "release_hold", "start_now", "set_licence_confirmed", "set_max_active",
            "update_stage_settings", "submit_research", "comment_proposal", "mark_all_notifications_read",
            "accept_task", "drop_task", "micro1_parse", "micro1_queue_rework", "edit_version_file", "stage_action",
            "override_tier", "set_task_stage_settings", "set_claude_limit", "set_queue_intake",
@@ -288,6 +288,8 @@ async def run(cl: Client):
     held = next((r["id"] for r in dry_rows if r.get("status") not in ("final", "failed", "dropped")), dry_pkg)
     dry_calls = [
         ("global_resume", {}),
+        ("pick_completed_task", {"id": dry_pkg, "picked_by": "MCP smoke"}),
+        ("release_completed_task", {"id": dry_pkg, "picked_by": "MCP smoke", "pick_id": "00000000-0000-0000-0000-000000000000"}),
         ("resume_task", {"id": held}),
         ("release_hold", {"task_id": held, "hold": "qc"}),
         ("set_max_active", {"n": 2}),

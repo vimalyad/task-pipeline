@@ -92,7 +92,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
     <QueryClientProvider client={queryClient}>
       <TooltipProvider delayDuration={300}>
         <App />
-        <Toaster theme="system" position="bottom-right" closeButton richColors={false} visibleToasts={4} toastOptions={{ duration: 6000, className: "font-sans" }} />
+        <Toaster theme="dark" position="bottom-right" closeButton richColors={false} visibleToasts={4} toastOptions={{ duration: 6000, className: "font-sans" }} />
       </TooltipProvider>
     </QueryClientProvider>
   </React.StrictMode>,
